@@ -1291,7 +1291,15 @@ const SchedulingTab = ({ campaignId, stores, canEdit, agencyName, clientName, ca
                       {effectiveTime}
                     </span>
                   )}
-                  <span className="text-[var(--text-muted)]">{getPrefLabel(store.id, effectivePref)}</span>
+                </div>
+
+                {/* Row 3b: Lojista preferred period — always visible, even without team/date */}
+                <div className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-primary bg-primary/10 px-2 py-1 text-xs">
+                  <Sun className="w-3.5 h-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="font-bold uppercase text-primary">Lojista prefere:</span>
+                  <span className={cn("font-semibold truncate", effectivePref === "not_informed" && !inheritanceData?.preferencesMap?.[store.id] ? "text-muted-foreground" : "text-foreground")}>
+                    {getPrefLabel(store.id, effectivePref)}
+                  </span>
                 </div>
 
                 {/* Row 4: Approval badges + chevron */}
