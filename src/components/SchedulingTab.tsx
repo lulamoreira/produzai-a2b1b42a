@@ -121,7 +121,7 @@ const SchedulingTab = ({ campaignId, stores, canEdit, agencyName, clientName, ca
     if ((!val || val === "not_informed") && inheritanceData?.preferencesMap?.[storeId]) {
       const inheritedVal = inheritanceData.preferencesMap[storeId];
       const inheritedOpt = PREFERENCE_OPTIONS.find(o => o.value === inheritedVal);
-      return `${label} (${t("scheduling.inherited", "Sugerido")}: ${inheritedOpt?.label})`;
+      return `${inheritedOpt?.label ?? label} (${t("scheduling.inherited", "Sugerido")})`;
     }
     
     return label;
