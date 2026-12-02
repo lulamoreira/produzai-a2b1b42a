@@ -1,0 +1,1 @@
+- Admin user list filtering/sorting lives only in pure src/lib/userFilters.ts (now injected); emails and the latest invite per email come from useUserDirectory, so filter changes never refetch the database.

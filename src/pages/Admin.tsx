@@ -29,6 +29,20 @@ import CategoryManager from "@/components/admin/CategoryManager";
 import { ADMIN_MENU_ITEMS } from "@/lib/adminMenuConfig";
 import { AppShellV2 } from "@/components/v2/layout/AppShellV2";
 import { BatchAuthorizationPanel } from "@/components/admin/BatchAuthorizationPanel";
+import { UserFilterBar } from "@/components/admin/UserFilterBar";
+import { useUserDirectory } from "@/hooks/useUserDirectory";
+import {
+  DEFAULT_USER_FILTERS,
+  SORT_OPTIONS,
+  activeFilterCount,
+  countPendingInvites,
+  filterUsers,
+  searchUsers,
+  sortUsers,
+  toTime,
+  type UserFilterState,
+  type UserSortField,
+} from "@/lib/userFilters";
 
 import { cn, capitalizeName } from "@/lib/utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -164,36 +178,62 @@ const AdminHome = () => {
 
 
 
+type AdminUserRow = Omit<UserWithRole, "email"> & { email: string | null };
+
 const AdminUsers = () => {
   const { t } = useTranslation();
   const { data: users = [], isLoading: loadingUsers } = useAdminUsers();
   const { data: allAccess = [] } = useUserClientAccess();
   const { data: allAgencyAccess = [] } = useUserAgencyAccess();
   const { data: allCampaignAccess = [] } = useUserCampaignAccess();
+  const { emailByUserId, invitesByEmail } = useUserDirectory();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"name" | "role" | "company">("name");
+  const [sortBy, setSortBy] = useState<UserSortField>("name");
+  const [filters, setFilters] = useState<UserFilterState>(DEFAULT_USER_FILTERS);
 
-  const filteredUsers = useMemo(() => {
-    let result = searchQuery.trim()
-      ? users.filter(u =>
-          (u.display_name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-          u.user_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          (u.company || "").toLowerCase().includes(searchQuery.toLowerCase())
-        )
-      : users;
+  // profiles não guarda e-mail: juntamos aqui para a busca e para o vínculo de convite.
+  const rows = useMemo<AdminUserRow[]>(
+    () => users.map((u) => ({ ...u, email: emailByUserId.get(u.user_id) ?? null })),
+    [users, emailByUserId],
+  );
 
-    return [...result].sort((a, b) => {
-      if (sortBy === "role") {
-        return (a.role || "").localeCompare(b.role || "", "pt-BR");
-      }
-      if (sortBy === "company") {
-        return (a.company || "").localeCompare(b.company || "", "pt-BR");
-      }
-      const nameA = (a.display_name || "").toLowerCase();
-      const nameB = (b.display_name || "").toLowerCase();
-      return nameA.localeCompare(nameB, "pt-BR");
-    });
-  }, [users, searchQuery, sortBy]);
+  const filteredUsers = useMemo(
+    () =>
+      sortUsers(
+        filterUsers(searchUsers(rows, searchQuery), filters, {
+          now: Date.now(),
+          invitesByEmail,
+        }),
+        sortBy,
+      ),
+    [rows, searchQuery, filters, sortBy, invitesByEmail],
+  );
+
+  const roles = useMemo(
+    () => Array.from(new Set(users.map((u) => u.role).filter(Boolean))).sort(),
+    [users],
+  );
+
+  const activeFilters = activeFilterCount(filters);
+  const pendingInvites30d = countPendingInvites(invitesByEmail, Date.now(), 30);
+
+  const lastRegistered = useMemo(
+    () =>
+      rows.reduce<AdminUserRow | null>(
+        (best, u) =>
+          !best || (toTime(u.created_at) ?? 0) > (toTime(best.created_at) ?? 0) ? u : best,
+        null,
+      ),
+    [rows],
+  );
+
+  const clearEverything = () => {
+    setFilters(DEFAULT_USER_FILTERS);
+    setSearchQuery("");
+  };
+
+  const hasAnyFilter = activeFilters > 0 || searchQuery.trim().length > 0;
 
   return (
     <div className="space-y-6">
@@ -209,7 +249,7 @@ const AdminUsers = () => {
         <div className="relative flex-1">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Buscar usuário por nome, ID ou empresa..."
+            placeholder="Buscar usuário por nome, e-mail, ID ou empresa..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             className="pl-9"
@@ -218,17 +258,73 @@ const AdminUsers = () => {
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-muted-foreground whitespace-nowrap">Ordenar por:</span>
           <Select value={sortBy} onValueChange={(val: any) => setSortBy(val)}>
-            <SelectTrigger className="w-[140px] h-10">
+            <SelectTrigger className="w-[180px] h-10">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="name">Nome</SelectItem>
-              <SelectItem value="role">Categoria</SelectItem>
-              <SelectItem value="company">Empresa</SelectItem>
+              {SORT_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
       </div>
+
+      <UserFilterBar
+        filters={filters}
+        onChange={setFilters}
+        onClear={() => setFilters(DEFAULT_USER_FILTERS)}
+        roles={roles}
+        activeCount={activeFilters}
+      />
+
+      {!loadingUsers && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground -mt-2">
+          <span>
+            {hasAnyFilter
+              ? t("adminUsers.showing", {
+                  defaultValue: "Mostrando {{visible}} de {{total}} usuários",
+                  visible: filteredUsers.length,
+                  total: users.length,
+                })
+              : t("adminUsers.total", {
+                  defaultValue: "{{total}} usuários cadastrados",
+                  total: users.length,
+                })}
+          </span>
+          {lastRegistered && (
+            <span>
+              {t("adminUsers.lastRegistration", { defaultValue: "Último cadastro:" })}{" "}
+              <span className="font-medium text-foreground">
+                {capitalizeName(lastRegistered.display_name) || lastRegistered.user_id.slice(0, 8)}
+              </span>
+              {" — "}
+              {new Date(lastRegistered.created_at).toLocaleString("pt-BR", {
+                dateStyle: "short",
+                timeStyle: "short",
+              })}
+            </span>
+          )}
+          {pendingInvites30d > 0 && (
+            <span className="flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5" />
+              {t("adminUsers.pendingInvites", {
+                defaultValue: "{{total}} convites pendentes nos últimos 30 dias",
+                total: pendingInvites30d,
+              })}
+              <button
+                type="button"
+                onClick={() => setSearchParams({ ...Object.fromEntries(searchParams), tab: "invites" })}
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                {t("adminUsers.viewInvites", { defaultValue: "Ver convites" })}
+              </button>
+            </span>
+          )}
+        </div>
+      )}
 
       {loadingUsers ? (
         <div className="flex justify-center py-12">
@@ -237,13 +333,19 @@ const AdminUsers = () => {
       ) : filteredUsers.length === 0 ? (
         <div className="text-center py-12 border border-dashed rounded-xl">
           <p className="text-muted-foreground">Nenhum usuário encontrado.</p>
+          {hasAnyFilter && (
+            <Button type="button" variant="ghost" size="sm" onClick={clearEverything} className="mt-2">
+              <X className="w-3.5 h-3.5 mr-1" />
+              {t("adminUsers.clearAll", { defaultValue: "Limpar busca e filtros" })}
+            </Button>
+          )}
         </div>
       ) : (
         <div className="grid gap-4">
           {filteredUsers.map(u => (
             <UserPermissionCard
               key={u.user_id}
-              userInfo={u}
+              userInfo={{ ...u, email: u.email ?? "" }}
               allClientAccess={allAccess}
               allAgencyAccess={allAgencyAccess}
               allCampaignAccess={allCampaignAccess}
