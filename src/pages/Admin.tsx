@@ -282,14 +282,6 @@ const AdminApprovals = () => {
     onError: (e: any) => toast.error(`Erro: ${e.message}`),
   });
 
-  if (isLoading) {
-    return (
-      <div className="flex justify-center py-12">
-        <div className="animate-spin w-8 h-8 border-3 border-primary border-t-transparent rounded-full" />
-      </div>
-    );
-  }
-
   const filtered = useMemo(() => {
     return users.filter(u => {
       const search = searchQuery.toLowerCase().trim();
@@ -306,6 +298,15 @@ const AdminApprovals = () => {
       return matchesSearch && matchesStatus;
     });
   }, [users, searchQuery, statusFilter]);
+
+  // Keep every hook unconditional when the approval query finishes loading.
+  if (isLoading) {
+    return (
+      <div className="flex justify-center py-12">
+        <div className="animate-spin w-8 h-8 border-3 border-primary border-t-transparent rounded-full" />
+      </div>
+    );
+  }
 
   const pending = filtered.filter((u) => u.approval_status === "pending");
   const approved = filtered.filter((u) => u.approval_status === "approved");
