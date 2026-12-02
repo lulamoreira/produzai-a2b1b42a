@@ -48,9 +48,11 @@ interface Props {
   allClientAccess: UserClientAccess[];
   allAgencyAccess: UserAgencyAccess[];
   allCampaignAccess: UserCampaignAccess[];
+  initiallyExpanded?: boolean;
+  initiallyEditing?: boolean;
 }
 
-export default function UserPermissionCard({ userInfo, allClientAccess, allAgencyAccess, allCampaignAccess }: Props) {
+export default function UserPermissionCard({ userInfo, allClientAccess, allAgencyAccess, allCampaignAccess, initiallyExpanded = false, initiallyEditing = false }: Props) {
   const { user } = useAuth();
   const { isAdmin, isAdminOrMaster } = useUserRole();
   const updateRole = useUpdateUserRole();
@@ -70,7 +72,7 @@ export default function UserPermissionCard({ userInfo, allClientAccess, allAgenc
   const updateCampaignAccess = useUpdateUserCampaignAccess();
   const deleteCampaignAccess = useDeleteUserCampaignAccess();
 
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const [editingName, setEditingName] = useState(false);
   const [nameValue, setNameValue] = useState("");
 
@@ -521,7 +523,7 @@ export default function UserPermissionCard({ userInfo, allClientAccess, allAgenc
       {expanded && (
         <div className="border-t border-border">
           {/* Profile Details */}
-          <UserProfileDetails userId={userInfo.user_id} agencies={agencies} clients={clients} isAdmin={isAdmin} />
+          <UserProfileDetails userId={userInfo.user_id} agencies={agencies} clients={clients} isAdmin={isAdmin} initiallyEditing={initiallyEditing} />
 
           {/* Role Selector */}
           {canChangeRole && (
@@ -780,11 +782,12 @@ function CampaignAccessRow({ access, clients, agencies, categories, onChangeCate
 }
 
 // Sub-component to fetch and display user's full profile data
-function UserProfileDetails({ userId, agencies, clients, isAdmin }: {
+function UserProfileDetails({ userId, agencies, clients, isAdmin, initiallyEditing = false }: {
   userId: string;
   agencies: Array<{ id: string; name: string }>;
   clients: Array<{ id: string; name: string; agency_id: string }>;
   isAdmin: boolean;
+  initiallyEditing?: boolean;
 }) {
   const { data: profile, isLoading, isError } = useQuery({
     queryKey: ["user_profile_details", userId],
@@ -815,7 +818,7 @@ function UserProfileDetails({ userId, agencies, clients, isAdmin }: {
   });
 
   const queryClient = useQueryClient();
-  const [isEditing, setIsEditing] = useState(false);
+  const [isEditing, setIsEditing] = useState(initiallyEditing && isAdmin);
   const [formData, setFormData] = useState({
     display_name: "",
     nickname: "",

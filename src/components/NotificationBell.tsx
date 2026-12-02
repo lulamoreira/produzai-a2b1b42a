@@ -13,6 +13,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useFormatters } from "@/lib/formatters";
+import { registrationNotificationUrl } from "@/lib/registrationNotification";
 
 const NOTIFICATION_CATEGORY_LABELS: Record<string, string> = {
   installation_photo: "Instalação",
@@ -47,8 +48,9 @@ export default function NotificationBell() {
     if (!notif.read) {
       await markAsRead(notif.id);
     }
-    if (notif.action_url) {
-      navigate(notif.action_url);
+    const actionUrl = registrationNotificationUrl(notif);
+    if (actionUrl) {
+      navigate(actionUrl);
     }
     setOpen(false);
   };

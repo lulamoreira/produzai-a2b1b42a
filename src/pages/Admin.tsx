@@ -31,6 +31,7 @@ import { AppShellV2 } from "@/components/v2/layout/AppShellV2";
 import { BatchAuthorizationPanel } from "@/components/admin/BatchAuthorizationPanel";
 import { UserFilterBar } from "@/components/admin/UserFilterBar";
 import { useUserDirectory } from "@/hooks/useUserDirectory";
+import { registrationUsers } from "@/lib/registrationNotification";
 import {
   DEFAULT_USER_FILTERS,
   SORT_OPTIONS,
@@ -191,6 +192,9 @@ const AdminUsers = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<UserSortField>("name");
   const [filters, setFilters] = useState<UserFilterState>(DEFAULT_USER_FILTERS);
+  const targetUserId = searchParams.get("userId");
+  const registrationName = searchParams.get("registrationName");
+  const hasRegistrationTarget = Boolean(targetUserId || registrationName);
 
   // profiles não guarda e-mail: juntamos aqui para a busca e para o vínculo de convite.
   const rows = useMemo<AdminUserRow[]>(
@@ -200,14 +204,14 @@ const AdminUsers = () => {
 
   const filteredUsers = useMemo(
     () =>
-      sortUsers(
+      hasRegistrationTarget ? registrationUsers(rows, targetUserId, registrationName) : sortUsers(
         filterUsers(searchUsers(rows, searchQuery), filters, {
           now: Date.now(),
           invitesByEmail,
         }),
         sortBy,
       ),
-    [rows, searchQuery, filters, sortBy, invitesByEmail],
+    [rows, searchQuery, filters, sortBy, invitesByEmail, hasRegistrationTarget, targetUserId, registrationName],
   );
 
   const roles = useMemo(
@@ -244,6 +248,25 @@ const AdminUsers = () => {
         </div>
         <CreateUserDialog />
       </div>
+
+      {hasRegistrationTarget && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => {
+            const next = new URLSearchParams(searchParams);
+            next.delete("userId");
+            next.delete("registrationName");
+            setSearchParams(next);
+          }}>
+            <Users className="h-4 w-4 mr-2" />
+            {t("adminUsers.viewAll", { defaultValue: "Ver todos os usuários" })}
+          </Button>
+          {!loadingUsers && filteredUsers.length > 1 && (
+            <span className="text-sm text-muted-foreground">
+              {t("adminUsers.sameRegistrationName", { defaultValue: "Há mais de um usuário com esse nome. Selecione o cadastro correto." })}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-col md:flex-row gap-3">
         <div className="relative flex-1">
@@ -344,7 +367,9 @@ const AdminUsers = () => {
         <div className="grid gap-4">
           {filteredUsers.map(u => (
             <UserPermissionCard
-              key={u.user_id}
+              key={`${u.user_id}-${hasRegistrationTarget}`}
+              initiallyExpanded={hasRegistrationTarget && filteredUsers.length === 1}
+              initiallyEditing={hasRegistrationTarget && filteredUsers.length === 1}
               userInfo={{ ...u, email: u.email ?? "" }}
               allClientAccess={allAccess}
               allAgencyAccess={allAgencyAccess}
