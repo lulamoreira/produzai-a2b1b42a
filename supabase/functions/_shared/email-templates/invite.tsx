@@ -25,6 +25,10 @@ export const InviteEmail = ({ siteName, siteUrl, confirmationUrl }: InviteEmailP
           Clique no botão abaixo para aceitar o convite e criar sua conta.
         </Text>
         <Button style={button} href={confirmationUrl}>Aceitar Convite</Button>
+        <Text style={text}>
+          Depois de cadastrado, você irá acessar o sistema pelo endereço:{' '}
+          <Link href="https://produzai.lovable.app/" style={link}>https://produzai.lovable.app/</Link>
+        </Text>
         <Text style={footer}>
           Se você não esperava este convite, pode ignorar este email com segurança.
         </Text>

@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { buildInviteMessage } from "@/lib/inviteMessage";
+import { buildPublicAppUrl } from "@/lib/publicAppOrigin";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
@@ -60,11 +62,6 @@ export function InviteUserDialog({ open, onOpenChange }: Props) {
     },
   });
 
-  const baseUrl = useMemo(() => {
-    if (typeof window === "undefined") return "https://produzai.lovable.app";
-    return window.location.origin;
-  }, []);
-
   const handleCreate = async () => {
     if (!agencyId) {
       toast.error("Selecione uma agência.");
@@ -82,10 +79,10 @@ export function InviteUserDialog({ open, onOpenChange }: Props) {
         .select("token")
         .single();
       if (error) throw error;
-      const url = `${baseUrl}/auth?invite=${(data as any).token}`;
-      await navigator.clipboard.writeText(url).catch(() => {});
+      const url = buildPublicAppUrl(`/auth?invite=${(data as any).token}`);
+      await navigator.clipboard.writeText(buildInviteMessage({ joinUrl: url })).catch(() => {});
       setCopiedUrl(url);
-      toast.success("Link de convite copiado para a área de transferência.");
+      toast.success("Convite copiado (mensagem com link e endereço de acesso)");
     } catch (err) {
       console.error("Invite error:", err);
       toast.error("Erro ao gerar convite.");
@@ -139,8 +136,18 @@ export function InviteUserDialog({ open, onOpenChange }: Props) {
           </div>
 
           {copiedUrl && (
-            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs break-all">
-              {copiedUrl}
+            <div className="space-y-2">
+              <pre aria-label="Pré-visualização do convite" className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs font-sans">
+                {buildInviteMessage({ joinUrl: copiedUrl })}
+              </pre>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(buildInviteMessage({ joinUrl: copiedUrl })).then(() => toast.success("Convite copiado (mensagem com link e endereço de acesso)"))}>
+                  Copiar mensagem
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => navigator.clipboard.writeText(copiedUrl).then(() => toast.success("Link copiado"))}>
+                  Copiar só o link
+                </Button>
+              </div>
             </div>
           )}
 
@@ -151,7 +158,7 @@ export function InviteUserDialog({ open, onOpenChange }: Props) {
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> :
               copiedUrl ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
-            {copiedUrl ? "Link copiado — gerar outro" : "Gerar link de convite"}
+            {copiedUrl ? "Convite copiado — gerar outro" : "Gerar link de convite"}
           </Button>
         </div>
       </DialogContent>

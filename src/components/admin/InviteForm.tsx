@@ -26,6 +26,9 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
+import { InviteAccessNotice } from "@/components/invite/InviteAccessNotice";
+import { buildInviteMessage } from "@/lib/inviteMessage";
+import { buildPublicAppUrl } from "@/lib/publicAppOrigin";
 import { Loader2, Plus, Copy, Check, Megaphone, Trash2 } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -139,24 +142,20 @@ export function InviteForm() {
 
       if (error) throw error;
 
-      const joinUrl = `${window.location.origin}/join/${invite.token}`;
+      const joinUrl = buildPublicAppUrl(`/join/${invite.token}`);
       setInviteUrl(joinUrl);
 
       const subject = encodeURIComponent(`Você foi convidado para o ProduzAI`);
-      const expiryDateFormatted = format(new Date(invite.expires_at), 'dd/MM/yyyy', { locale: ptBR });
-      
-      const body = encodeURIComponent(
-        `Olá, ${invite.name}!\n\n` +
-        `${invite.personal_message ? invite.personal_message + '\n\n' : ''}` +
-        `Você foi convidado por ${displayName} para acessar o ProduzAI — plataforma de gestão de campanhas PDV.\n\n` +
-        `Para criar sua conta, clique no link abaixo:\n${joinUrl}\n\n` +
-        `Passos simples:\n` +
-        `1. Clique no link acima\n` +
-        `2. Confirme seu nome e escolha uma senha\n` +
-        `3. Pronto — seu acesso já estará configurado!\n\n` +
-        `Convite válido até: ${expiryDateFormatted}\n\n` +
-        `Qualquer dúvida, responda este email.`
-      );
+      const body = encodeURIComponent(buildInviteMessage({
+        name: invite.name, inviterName: displayName, personalMessage: invite.personal_message,
+        joinUrl, expiresAt: invite.expires_at,
+        steps: [
+          "Clique no link acima",
+          "Confirme seu nome e escolha uma senha",
+          "Pronto — seu acesso já estará configurado!",
+          "Depois de cadastrado, entre sempre por https://produzai.lovable.app/",
+        ],
+      }));
 
       window.open(`mailto:${invite.email}?subject=${subject}&body=${body}`);
       
@@ -214,6 +213,7 @@ export function InviteForm() {
                   {copied ? <Check size={18} className="text-green-500" /> : <Copy size={18} />}
                 </Button>
               </div>
+              <InviteAccessNotice />
             </div>
             <p className="text-sm text-stone-500 text-center">
               O cliente de e-mail foi aberto com os dados do convite. <br />

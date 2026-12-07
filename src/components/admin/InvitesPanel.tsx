@@ -19,6 +19,8 @@ import { InviteForm } from "./InviteForm";
 import { BatchInviteForm } from "./BatchInviteForm";
 import { useFormatters } from "@/lib/formatters";
 import { toast } from "sonner";
+import { buildInviteMessage } from "@/lib/inviteMessage";
+import { buildPublicAppUrl } from "@/lib/publicAppOrigin";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import {
@@ -121,25 +123,18 @@ export function InvitesPanel() {
   };
 
   const handleResend = (invite: any) => {
-    const joinUrl = `${window.location.origin}/join/${invite.token}`;
+    const joinUrl = buildPublicAppUrl(`/join/${invite.token}`);
     const subject = encodeURIComponent(`Reenvio: Convite para o ProduzAI`);
-    const expiryDateFormatted = format(new Date(invite.expires_at), 'dd/MM/yyyy', { locale: ptBR });
-    
-    const body = encodeURIComponent(
-      `Olá, ${invite.name}!\n\n` +
-      `${invite.personal_message ? invite.personal_message + '\n\n' : ''}` +
-      `Estamos reenviando seu convite para acessar o ProduzAI — plataforma de gestão de campanhas PDV.\n\n` +
-      `Para criar sua conta, clique no link abaixo:\n${joinUrl}\n\n` +
-      `Convite válido até: ${expiryDateFormatted}\n\n` +
-      `Qualquer dúvida, responda este email.`
-    );
+    const body = encodeURIComponent(buildInviteMessage({
+      name: invite.name, personalMessage: invite.personal_message, joinUrl, expiresAt: invite.expires_at, resend: true,
+    }));
 
     window.open(`mailto:${invite.email}?subject=${subject}&body=${body}`);
     toast.success(t("invite.sent"));
   };
 
   const handleCopyLink = (token: string) => {
-    const url = `${window.location.origin}/join/${token}`;
+    const url = buildPublicAppUrl(`/join/${token}`);
     navigator.clipboard.writeText(url);
     toast.success(t("invite.linkCopied"));
   };
@@ -173,7 +168,7 @@ export function InvitesPanel() {
         .update({ token: newToken, expires_at: newExpiry, used_at: null })
         .eq('id', invite.id);
       if (error) throw error;
-      const url = `${window.location.origin}/join/${newToken}`;
+      const url = buildPublicAppUrl(`/join/${newToken}`);
       await navigator.clipboard.writeText(url).catch(() => {});
       toast.success("Novo link gerado e copiado");
       queryClient.invalidateQueries({ queryKey: ['invites'] });
@@ -240,7 +235,7 @@ export function InvitesPanel() {
                       <div className="flex items-center gap-2">
                         <input
                           readOnly
-                          value={`${window.location.origin}/join/${invite.token}`}
+                          value={buildPublicAppUrl(`/join/${invite.token}`)}
                           onFocus={(e) => e.currentTarget.select()}
                           className="flex-1 min-w-0 text-[11px] bg-stone-50 border border-stone-200 rounded-md px-2 py-1.5 text-stone-700 font-mono truncate"
                         />

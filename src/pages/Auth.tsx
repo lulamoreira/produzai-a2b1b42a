@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { InviteAccessNotice } from "@/components/invite/InviteAccessNotice";
 import { useTranslation } from "react-i18next";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable/index";
@@ -209,6 +210,7 @@ const Auth = () => {
                 : t("auth.createYourAccount")}
             </p>
 
+            {hasInvite && <InviteAccessNotice className="mb-4" />}
             <form onSubmit={handleSubmit} className="space-y-4">
               {!isLogin && !forgotPassword && !magicLink &&
               <>

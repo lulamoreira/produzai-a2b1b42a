@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { InviteAccessNotice } from "@/components/invite/InviteAccessNotice";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -125,7 +126,10 @@ const JoinPage = () => {
       const { error: updateError } = await (supabase.rpc as any)('mark_invite_used', { p_token: token });
       if (updateError) throw updateError;
 
-      toast.success(t("invite.accountCreated"));
+      toast.success(t("invite.accountCreated"), {
+        description: t("invite.accessNotice", { defaultValue: "Depois de cadastrado, você irá acessar o sistema pelo endereço: https://produzai.lovable.app/" }),
+        duration: 10000,
+      });
       navigate('/auth');
     } catch (err: any) {
       console.error(err);
@@ -208,6 +212,7 @@ const JoinPage = () => {
             {t("invite.invitedBy", { name: invite.invited_by_name || "um administrador" })}
           </p>
         </div>
+        <InviteAccessNotice className="mb-6" />
 
         <div className="bg-stone-50 rounded-xl p-4 mb-6">
           <div className="flex justify-between items-center mb-2">

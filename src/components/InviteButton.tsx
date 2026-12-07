@@ -6,6 +6,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Link2, Check } from "lucide-react";
 import { toast } from "sonner";
+import { buildInviteMessage } from "@/lib/inviteMessage";
+import { buildPublicAppUrl } from "@/lib/publicAppOrigin";
 import {
   Tooltip,
   TooltipContent,
@@ -18,6 +20,7 @@ export function InviteButton() {
   const { agencyId, clientId } = useParams();
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [lastUrl, setLastUrl] = useState<string | null>(null);
 
   if (!isAdminOrMaster) return null;
   if (!agencyId || !clientId) return null;
@@ -38,10 +41,11 @@ export function InviteButton() {
 
       if (error) throw error;
 
-      const url = `https://produzai.lovable.app/auth?invite=${(data as any).token}`;
-      await navigator.clipboard.writeText(url);
+      const url = buildPublicAppUrl(`/auth?invite=${(data as any).token}`);
+      await navigator.clipboard.writeText(buildInviteMessage({ joinUrl: url }));
       setCopied(true);
-      toast.success("Link de convite copiado para a área de transferência!");
+      setLastUrl(url);
+      toast.success("Convite copiado (mensagem com link e endereço de acesso)");
       setTimeout(() => setCopied(false), 2500);
     } catch (err) {
       console.error("Invite error:", err);
@@ -52,6 +56,7 @@ export function InviteButton() {
   };
 
   return (
+    <div className="flex items-center gap-1">
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
@@ -72,8 +77,14 @@ export function InviteButton() {
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        <p>Copiar link de convite para este cliente</p>
+        <p>Copiar convite (mensagem com link) para este cliente</p>
       </TooltipContent>
     </Tooltip>
+    {lastUrl && (
+      <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => navigator.clipboard.writeText(lastUrl).then(() => toast.success("Link copiado"))}>
+        Copiar só o link
+      </Button>
+    )}
+    </div>
   );
 }

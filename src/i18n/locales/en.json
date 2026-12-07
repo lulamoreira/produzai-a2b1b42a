@@ -17,6 +17,7 @@
     }
   },
   "invite": {
+    "accessNotice": "After you sign up, you will access the system at: https://produzai.lovable.app/",
     "welcomeTitle": "Welcome to ProduzAI",
     "invitedBy": "You were invited by {{name}}",
     "createAccount": "Create my account",

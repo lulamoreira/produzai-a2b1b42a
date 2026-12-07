@@ -17,6 +17,7 @@
     }
   },
   "invite": {
+    "accessNotice": "Depois de cadastrado, você irá acessar o sistema pelo endereço: https://produzai.lovable.app/",
     "welcomeTitle": "Bem-vindo ao ProduzAI",
     "invitedBy": "Você foi convidado por {{name}}",
     "createAccount": "Criar minha conta",

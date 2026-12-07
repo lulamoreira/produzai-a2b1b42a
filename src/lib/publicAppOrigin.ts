@@ -43,3 +43,6 @@ export function buildPublicAppUrl(path: string): string {
   const origin = getPublicAppOrigin();
   return `${origin}${path.startsWith("/") ? "" : "/"}${path}`;
 }
+
+/** Fixed official address users sign in at after registering (never the preview). */
+export const SYSTEM_ACCESS_URL = "https://produzai.lovable.app/";

@@ -25,6 +25,8 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
+import { buildInviteMessage } from "@/lib/inviteMessage";
+import { buildPublicAppUrl, SYSTEM_ACCESS_URL } from "@/lib/publicAppOrigin";
 import { Loader2, Plus, Trash2, FileSpreadsheet, Download, Copy, Check, ChevronLeft, CheckCircle2, Mail, AlertCircle, Megaphone } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -339,11 +341,9 @@ export function BatchInviteForm() {
 
   const openEmails = async () => {
     for (const invite of createdInvites) {
-      const joinUrl = `${window.location.origin}/join/${invite.token}`;
+      const joinUrl = buildPublicAppUrl(`/join/${invite.token}`);
       const subject = encodeURIComponent(`Você foi convidado para o ProduzAI`);
-      const body = encodeURIComponent(
-        `Olá, ${invite.name}!\n\nVocê foi convidado por ${displayName} para acessar o ProduzAI.\n\nLink: ${joinUrl}`
-      );
+      const body = encodeURIComponent(buildInviteMessage({ name: invite.name, inviterName: displayName, joinUrl, expiresAt: invite.expires_at }));
       window.open(`mailto:${invite.email}?subject=${subject}&body=${body}`);
       await new Promise(r => setTimeout(r, 500));
     }
@@ -353,8 +353,9 @@ export function BatchInviteForm() {
     const csvRows = createdInvites.map(inv => ({
       Nome: inv.name,
       Email: inv.email,
-      "Link do Convite": `${window.location.origin}/join/${inv.token}`,
-      "Válido até": format(new Date(inv.expires_at), 'dd/MM/yyyy')
+      "Link do Convite": buildPublicAppUrl(`/join/${inv.token}`),
+      "Válido até": format(new Date(inv.expires_at), 'dd/MM/yyyy'),
+      "Acessar o sistema por": SYSTEM_ACCESS_URL,
     }));
     downloadCsv("convites_gerados.csv", csvRows);
   };
@@ -675,17 +676,15 @@ export function BatchInviteForm() {
                         .../join/{inv.token.substring(0, 8)}
                       </div>
                       <Button variant="ghost" size="icon" onClick={() => {
-                        const joinUrl = `${window.location.origin}/join/${inv.token}`;
+                        const joinUrl = buildPublicAppUrl(`/join/${inv.token}`);
                         const subject = encodeURIComponent(`Você foi convidado para o ProduzAI`);
-                        const body = encodeURIComponent(
-                          `Olá, ${inv.name}!\n\nVocê foi convidado por ${displayName} para acessar o ProduzAI.\n\nLink: ${joinUrl}`
-                        );
+                        const body = encodeURIComponent(buildInviteMessage({ name: inv.name, inviterName: displayName, joinUrl, expiresAt: inv.expires_at }));
                         window.open(`mailto:${inv.email}?subject=${subject}&body=${body}`);
                       }} className="h-8 w-8 text-stone-400 hover:text-stone-900" title="Enviar por email">
                         <Mail size={14} />
                       </Button>
                       <Button variant="ghost" size="icon" onClick={() => {
-                        navigator.clipboard.writeText(`${window.location.origin}/join/${inv.token}`);
+                        navigator.clipboard.writeText(buildPublicAppUrl(`/join/${inv.token}`));
                         toast.success(t("invite.linkCopied"));
                       }} className="h-8 w-8 text-stone-400 hover:text-stone-900" title="Copiar link">
                         <Copy size={14} />

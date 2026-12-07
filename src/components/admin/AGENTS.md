@@ -1,1 +1,2 @@
 - Admin user list filtering/sorting lives only in pure src/lib/userFilters.ts (now injected); emails and the latest invite per email come from useUserDirectory, so filter changes never refetch the database.
+- Invite texts come only from src/lib/inviteMessage.ts (buildInviteMessage/INVITE_ACCESS_NOTICE) and invite links use buildPublicAppUrl, so every invite path shows the official access address even when generated from preview.
