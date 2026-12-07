@@ -20,7 +20,7 @@ export type Permission =
 
 export const MODULE_ICONS = {
   CalendarDays, Camera, MapPin, Store, AlertTriangle, DollarSign,
-  LayoutList, Grid3X3, Palette, Layers, FileText,
+  LayoutList, Grid3X3, Palette, Layers, FileText, Users,
 } satisfies Record<string, LucideIcon>;
 
 export const NAV_ICONS = {
@@ -92,6 +92,7 @@ export const CAMPAIGN_MODULES: ModuleEntry[] = [
   { key: "matrix",        labelKey: "modules.matrix",        label: "Rateio",       icon: "Grid3X3",        color: "#8C6F4E", requires: "campaign_access" },
   { key: "mockup",        labelKey: "modules.mockup",        label: "Mockup",       icon: "Palette",        color: "#7A6A8C", requires: "campaign_access" },
   { key: "adjustments",   labelKey: "modules.adjustments",   label: "Ajustes",      icon: "Layers",         color: "#6E5A7A", requires: "admin_or_master", hideForLimited: true },
+  { key: "people",        labelKey: "modules.people",        label: "Pessoas",      icon: "Users",          color: "#5A6B7A", requires: "admin_or_master", hideForLimited: true },
 ];
 
 export const NAV_SECTIONS: NavSection[] = [

@@ -40,6 +40,7 @@ import {
   BudgetTab, ApprovalsTab, MatrixTab, StoresTab, HistoryTab, MockupTab, LojaALojaTab, BriefingTab
 } from "@/components/campaigns/tabs";
 import TabErrorBoundary from "@/components/campaigns/TabErrorBoundary";
+const CampaignPeopleTab = lazy(() => import("@/components/campaigns/CampaignPeopleTab"));
 import { useUIVersion } from "@/hooks/useUIVersion";
 import RateioTabV2 from "@/components/v2/campaigns/RateioTabV2";
 import { useActiveAdjustment } from "@/hooks/useAdjustments";
@@ -442,6 +443,7 @@ const CampaignDetail = () => {
             {hasModule("installations") && <TabsTrigger value="installations" className="hidden">Instalações</TabsTrigger>}
             <TabsTrigger value="approvals" className="hidden">Aprovações</TabsTrigger>
             {hasModule("adjustments") && <TabsTrigger value="adjustments" className="hidden">Ajustes</TabsTrigger>}
+            {isAdminOrMaster && <TabsTrigger value="people" className="hidden">Pessoas</TabsTrigger>}
 
             {hasModule("stores") && <TabsTrigger value="stores" className="hidden">Lojas</TabsTrigger>}
             <TabsTrigger value="history" className="hidden">Histórico</TabsTrigger>
@@ -636,6 +638,15 @@ const CampaignDetail = () => {
                   hasAnyAdjustment={!!activeAdjustment} 
                   setActiveSection={setActiveSection}
                 />
+              )}
+            </TabsContent>
+            <TabsContent value="people">
+              {isAdminOrMaster ? (
+                <Suspense fallback={<div className="p-8 text-center text-muted-foreground italic">Carregando aba...</div>}>
+                  <CampaignPeopleTab campaignId={campaignId!} />
+                </Suspense>
+              ) : (
+                <div className="p-8 text-center text-muted-foreground">{t("people.restricted", "Acesso restrito a Admin e Master")}</div>
               )}
             </TabsContent>
             {hasModule("adjustments") && (

@@ -6745,6 +6745,7 @@ export type Database = {
         Args: { p_campaign_id: string }
         Returns: Json
       }
+      get_campaign_people: { Args: { _campaign_id: string }; Returns: Json }
       get_campaign_store_links: {
         Args: { _campaign_id: string }
         Returns: {

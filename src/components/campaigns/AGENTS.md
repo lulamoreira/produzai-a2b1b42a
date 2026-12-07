@@ -1,0 +1,1 @@
+- The "Pessoas" module is read-only and Admin/Master only: access comes from the SECURITY DEFINER RPC get_campaign_people (guard inside, keeps EXECUTE for authenticated); module levels reuse modulesFromFlags/v2ModulesFromGrants via the pure campaignPeople module so it never diverges from real access.

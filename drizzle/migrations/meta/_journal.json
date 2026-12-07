@@ -204,6 +204,13 @@
       "when": 1795531359589,
       "tag": "0028_store_cluster_presets",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796667929395,
+      "tag": "0029_get_campaign_people",
+      "breakpoints": true
     }
   ]
 }

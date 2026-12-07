@@ -31,10 +31,10 @@ const PERMISSION_COLUMNS = `
   can_view_lal_config, can_view_lal_ocorrencias
 `;
 
-type PermissionFlags = Record<string, boolean | null> | null;
+export type PermissionFlags = Record<string, boolean | null> | null;
 
 /** Translate a permission_categories row into the module keys used by the UI. */
-function modulesFromFlags(pc: PermissionFlags): string[] {
+export function modulesFromFlags(pc: PermissionFlags): string[] {
   const mods: string[] = [];
   if (!pc) return mods;
   if (pc.can_view_stores || pc.can_view_campaign_stores) mods.push("stores");
@@ -58,6 +58,19 @@ function modulesFromFlags(pc: PermissionFlags): string[] {
     mods.push("occurrences");
   }
 
+  return mods;
+}
+
+export const V2_MODULE_KEYS = ["mockup", "adjustments", "occurrences", "briefing", "scheduling", "installations", "loja_a_loja", "stores", "pieces", "matrix"] as const;
+
+/** v2 permission_grants → module keys. `granted` holds "categoryId:module_key" entries (view action). */
+export function v2ModulesFromGrants(granted: Set<string>, categoryId?: string | null): string[] {
+  if (!categoryId) return [];
+  const mods = V2_MODULE_KEYS.filter((mk) => granted.has(`${categoryId}:${mk}`)) as string[];
+  // Ocorrências também é autorizada pela sub-área "Ocorrências (LaL)"
+  if (granted.has(`${categoryId}:loja_a_loja.ocorrencias`) && !mods.includes("occurrences")) {
+    mods.push("occurrences");
+  }
   return mods;
 }
 
@@ -158,19 +171,7 @@ export function useUserDirectAccess() {
         (grants ?? []).forEach((g) => grantedV2Modules.add(`${g.category_id}:${g.module_key}`));
       }
 
-      const v2ModulesFor = (categoryId?: string | null): string[] => {
-        if (!categoryId) return [];
-        const mods = (["mockup", "adjustments", "occurrences", "briefing", "scheduling", "installations", "loja_a_loja", "stores", "pieces", "matrix"] as const).filter((mk) =>
-          grantedV2Modules.has(`${categoryId}:${mk}`),
-        ) as string[];
-
-        // Ocorrências também é autorizada pela sub-área "Ocorrências (LaL)"
-        if (grantedV2Modules.has(`${categoryId}:loja_a_loja.ocorrencias`) && !mods.includes("occurrences")) {
-          mods.push("occurrences");
-        }
-
-        return mods;
-      };
+      const v2ModulesFor = (categoryId?: string | null): string[] => v2ModulesFromGrants(grantedV2Modules, categoryId);
 
       // ---- Load the campaigns we need (client-level + campaign-level) ----
       const clientIds = directClients.map((c) => c.clientId);
