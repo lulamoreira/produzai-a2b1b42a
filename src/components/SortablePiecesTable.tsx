@@ -324,7 +324,19 @@ function SortableRow({
         </TableCell>
       )}
       {(!visibleColumns || visibleColumns.location) && (
-        <TableCell className="text-muted-foreground hidden sm:table-cell">{piece.sub_location ? `${piece.category} / ${piece.sub_location}` : piece.category}</TableCell>
+        <TableCell className="text-muted-foreground hidden sm:table-cell">
+          {canEditPieces && !piece.id.startsWith("optimistic-") ? (
+            <button
+              type="button"
+              title="Editar local e sublocal"
+              aria-label="Editar local e sublocal"
+              className="text-left cursor-pointer hover:underline hover:text-foreground"
+              onClick={() => onEdit({ ...piece, __focusLocation: true } as CampaignPiece)}
+            >
+              {piece.sub_location ? `${piece.category} / ${piece.sub_location}` : piece.category}
+            </button>
+          ) : (piece.sub_location ? `${piece.category} / ${piece.sub_location}` : piece.category)}
+        </TableCell>
       )}
       <TableCell>
         <button

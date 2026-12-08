@@ -1,5 +1,5 @@
 import { assertStoredImage } from "@/lib/assertStoredImage";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAddCampaignPiece, useUpdateCampaignPiece } from "@/hooks/useMultiClientData";
 import { supabase } from "@/integrations/supabase/client";
@@ -23,6 +23,7 @@ import CopySpecFromPiece from "./CopySpecFromPiece";
 import { useQueryClient } from "@tanstack/react-query";
 import { disambiguateKitPieceNames } from "@/lib/disambiguateKitPieces";
 import { ensureCampaignLocations } from "@/lib/ensureCampaignLocations";
+import { supabasePaginate } from "@/lib/supabasePaginate";
 import { findCodeConflicts, parseItemCode } from "@/lib/itemCodeConflicts";
 import { useCodeConflictConfirm } from "@/hooks/useCodeConflictConfirm";
 import { CodeConflictHint } from "@/components/pieces/CodeConflictHint";
@@ -69,6 +70,7 @@ const AddPieceDialog = ({
   const [form, setForm] = useState({ 
     code: "", 
     category: "", 
+    sub_location: "",
     name: "", 
     width: "",
     height: "",
@@ -89,6 +91,42 @@ const AddPieceDialog = ({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [allCategories, setAllCategories] = useState<string[]>([]);
   
+  // Sublocais cadastrados nesta campanha (para sugestões por Local)
+  const [registeredSubs, setRegisteredSubs] = useState<{ location: string; name: string }[]>([]);
+  useEffect(() => {
+    if (!open || !campaignId) { setRegisteredSubs([]); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const [locs, subs] = await Promise.all([
+          supabasePaginate<{ id: string; name: string }>((from, to) =>
+            supabase.from("campaign_piece_locations").select("id, name", { count: "exact" })
+              .eq("campaign_id", campaignId).order("id").range(from, to)),
+          supabasePaginate<{ id: string; location_id: string; name: string }>((from, to) =>
+            supabase.from("campaign_piece_sub_locations").select("id, location_id, name", { count: "exact" })
+              .eq("campaign_id", campaignId).order("id").range(from, to)),
+        ]);
+        const nameById = new Map(locs.map((l) => [l.id, (l.name || "").trim().toUpperCase()]));
+        if (!cancelled) setRegisteredSubs(subs.map((s) => ({ location: nameById.get(s.location_id) || "", name: (s.name || "").trim() })).filter((s) => s.location && s.name));
+      } catch (err) {
+        console.error("Falha ao carregar sublocais:", err);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [open, campaignId]);
+
+  const subLocationSuggestions = useMemo(() => {
+    const cat = form.category.trim().toUpperCase();
+    if (!cat) return [];
+    const fromPieces = (Array.isArray(existingPieces) ? existingPieces : [])
+      .filter((p: any) => (p.category || "").toString().trim().toUpperCase() === cat)
+      .map((p: any) => (p.sub_location || "").toString().trim());
+    const fromRegistry = registeredSubs.filter((s) => s.location === cat).map((s) => s.name);
+    return Array.from(new Set([...fromRegistry, ...fromPieces].filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  }, [form.category, existingPieces, registeredSubs]);
+
+  const focusLocation = Boolean(initialPiece?.__focusLocation);
+
   const addCampaignPiece = useAddCampaignPiece();
   const updateCampaignPiece = useUpdateCampaignPiece();
   
@@ -101,6 +139,7 @@ const AddPieceDialog = ({
       setForm({
         code: String(initialPiece.code || ""),
         category: initialPiece.category || "",
+        sub_location: initialPiece.sub_location || "",
         name: initialPiece.name || "",
         width: w || "",
         height: h || "",
@@ -122,6 +161,7 @@ const AddPieceDialog = ({
       setForm({ 
         code: "", 
         category: "", 
+    sub_location: "",
         name: "", 
         width: "",
         height: "",
@@ -286,6 +326,7 @@ const AddPieceDialog = ({
       custom_field_4: form.custom_field_4 || null,
       custom_field_5: form.custom_field_5 || null,
       store_category: form.store_category || null,
+      ...(campaignId ? { sub_location: form.sub_location.trim() || null } : {}),
     };
 
     try {
@@ -314,6 +355,7 @@ const AddPieceDialog = ({
           await ensureCampaignLocations(campaignId);
           qc.invalidateQueries({ queryKey: ["campaign_pieces", campaignId] });
           qc.invalidateQueries({ queryKey: ["campaign_piece_locations"] });
+          qc.invalidateQueries({ queryKey: ["campaign_piece_sub_locations"] });
         } catch (err) {
           console.error("Falha na desambiguação de nomes de peças de kit:", err);
         }
@@ -371,6 +413,7 @@ const AddPieceDialog = ({
                 <Input
                   required
                   list="piece-categories-list"
+                  autoFocus={focusLocation}
                   placeholder={t("pieces.pieceCategoryPlaceholder")}
                   value={form.category}
                   onChange={(e) => setForm({ ...form, category: e.target.value.toUpperCase() })}
@@ -391,6 +434,22 @@ const AddPieceDialog = ({
                 </datalist>
               </div>
             </div>
+            {campaignId && (
+              <div className="space-y-2">
+                <label htmlFor="piece-sub-location" className="text-xs font-medium text-muted-foreground">Sublocal (opcional)</label>
+                <Input
+                  id="piece-sub-location"
+                  list="piece-sub-locations-list"
+                  placeholder="Ex.: Shelftalk"
+                  value={form.sub_location}
+                  onChange={(e) => setForm({ ...form, sub_location: e.target.value })}
+                />
+                <datalist id="piece-sub-locations-list">
+                  {subLocationSuggestions.map((s) => <option key={s} value={s} />)}
+                </datalist>
+                <p className="text-[11px] text-muted-foreground">Aparece na tabela como Local / Sublocal</p>
+              </div>
+            )}
             <div className="space-y-2">
               <label className="text-xs font-medium text-muted-foreground">{t("common.name")}</label>
               <Input
