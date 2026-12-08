@@ -133,6 +133,7 @@ export default function PiecesTab({
   const [createKitDialogOpen, setCreateKitDialogOpen] = useState(false);
   const [importPiecesDialogOpen, setImportPiecesDialogOpen] = useState(false);
   const [viewKitDetail, setViewKitDetail] = useState<any | null>(null);
+  const [kitFocusLocation, setKitFocusLocation] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
   const [orderByLocationOpen, setOrderByLocationOpen] = useState(false);
@@ -1361,7 +1362,7 @@ export default function PiecesTab({
         onDistribute={handleDistributePiece}
         onMarkKitOnly={async (p: any) => { await updatePiece?.mutateAsync?.({ id: p.id, kit_only: true }); }}
         onToggleMockup={async (p: any) => { await updatePiece?.mutateAsync?.({ id: p.id, is_mockup: !p.is_mockup }); }}
-        onKitClick={(kit: any) => { captureScrollSnapshot(); setViewKitDetail(kit); }}
+        onKitClick={(kit: any, opts?: { focusLocation?: boolean }) => { captureScrollSnapshot(); setKitFocusLocation(!!opts?.focusLocation); setViewKitDetail(kit); }}
         onDeleteKit={(id: string) => deleteKit?.mutate?.(id)}
         onToggleKitMockup={async (kit: any) => {
           const newVal = !kit.is_mockup;
@@ -1743,6 +1744,7 @@ export default function PiecesTab({
           open={!!viewKitDetail}
           onOpenChange={(open) => { if (!open) { setViewKitDetail(null); restoreScroll(); } }}
           kit={viewKitDetail}
+          focusLocation={kitFocusLocation}
           kitPieces={kitPieces.filter(kp => kp.kit_id === viewKitDetail.id)}
           allPieces={pieces}
           existingKits={kits}

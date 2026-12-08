@@ -1,6 +1,7 @@
 import { assertStoredImage } from "@/lib/assertStoredImage";
 import { ensureKitPrefix } from "@/lib/kitName";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { KitLocationEditor } from "@/components/pieces/KitLocationEditor";
 import { useTranslation } from "react-i18next";
 import { getThumbnailUrl } from "@/lib/imageUrl";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -419,6 +420,8 @@ interface KitDetailDialogProps {
   canEdit?: boolean;
   pieceLocations?: { id: string; name: string }[];
   pieceSubLocations?: { id: string; location_id: string; name: string }[];
+  /** Abre com foco na seção de localização do kit. */
+  focusLocation?: boolean;
   onDeleteKitPiece?: (id: string) => void;
   onDeleteKit?: (id: string) => void;
   onAddKitPiece?: (kitPiece: { kit_id: string; piece_id: string; quantity?: number }) => Promise<void>;
@@ -439,7 +442,7 @@ const parseExcelTSV = (text: string): string[][] => {
 
 export function KitDetailDialog({
   open, onOpenChange, kit, kitPieces, allPieces, existingKits = [], canEdit,
-  pieceLocations = [], pieceSubLocations = [],
+  pieceLocations = [], pieceSubLocations = [], focusLocation = false,
   onDeleteKitPiece, onDeleteKit, onAddKitPiece, onUpdateKit, onUpdatePiece, onDeletePiece, onUpdateKitPiece, onReorderKitPieces, onDuplicatePiece, onDuplicateKitPiece,
 }: KitDetailDialogProps) {
   const { t } = useTranslation();
@@ -458,6 +461,9 @@ export function KitDetailDialog({
   const [localCategory, setLocalCategory] = useState<string | null | undefined>(undefined);
   const [localSubLocation, setLocalSubLocation] = useState<string | null | undefined>(undefined);
   const { confirmCode: confirmPieceCode, dialog: pieceCodeConflictDialog } = useCodeConflictConfirm();
+  // Última edição manual de localização: o auto-preenchimento não a desfaz
+  // enquanto as peças (cache) ainda não refletem o novo valor.
+  const userLocEditRef = useRef<{ kitId: string; category: string | null; sub: string | null } | null>(null);
 
   // Reset local overrides when kit changes
   const displayKitName = localKitName !== undefined ? localKitName : kit?.name ?? "";
@@ -510,6 +516,12 @@ export function KitDetailDialog({
     const subs = piecesInKit.map(kp => kp.piece?.sub_location ?? null);
     const allSameSub = subs.every(s => s === subs[0]);
     const inferredSub = allSameSub ? subs[0] : null;
+
+    const userEdit = userLocEditRef.current;
+    if (userEdit && userEdit.kitId === kit.id) {
+      if (inferredCategory === userEdit.category && inferredSub === userEdit.sub) userLocEditRef.current = null;
+      return;
+    }
 
     if (inferredCategory === currentCategory && inferredSub === currentSub) return;
 
@@ -832,76 +844,23 @@ export function KitDetailDialog({
         )}
 
         {/* Kit location */}
-        {canEdit && onUpdateKit && pieceLocations.length > 0 && (
-          <div className="space-y-2 p-3 rounded-lg border border-border bg-muted/20">
-            <label className="text-xs font-medium text-foreground">{t("pieces.kitLocation")}</label>
-            <p className="text-[10px] text-muted-foreground">{t("pieces.kitLocationDesc")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <Select
-                value={effectiveCategory || "__none__"}
-                onValueChange={async (val) => {
-                  const newCategory = val === "__none__" ? null : val;
-                  setLocalCategory(newCategory);
-                  setLocalSubLocation(null);
-                  await onUpdateKit({ id: kit.id, category: newCategory, sub_location: null });
-                  // Propagate to all pieces in the kit
-                  if (onUpdatePiece) {
-                    for (const kp of piecesInKit) {
-                      if (kp.piece) {
-                        await onUpdatePiece({ id: kp.piece.id, category: newCategory || kp.piece.category, sub_location: null });
-                      }
-                    }
-                  }
-                  toast.success(t("pieces.kitLocationUpdated"));
-                }}
-              >
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder={t("pieces.selectLocation")} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">Nenhuma</SelectItem>
-                  {pieceLocations.map(loc => (
-                    <SelectItem key={loc.id} value={loc.name}>{loc.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {effectiveCategory && pieceSubLocations.filter(s => {
-                const parentLoc = pieceLocations.find(l => l.name === effectiveCategory);
-                return parentLoc && s.location_id === parentLoc.id;
-              }).length > 0 && (
-                <Select
-                  value={effectiveSub || "__none__"}
-                  onValueChange={async (val) => {
-                    const newSub = val === "__none__" ? null : val;
-                    setLocalSubLocation(newSub);
-                    await onUpdateKit({ id: kit.id, sub_location: newSub });
-                    // Propagate to all pieces
-                    if (onUpdatePiece) {
-                      for (const kp of piecesInKit) {
-                        if (kp.piece) {
-                          await onUpdatePiece({ id: kp.piece.id, sub_location: newSub });
-                        }
-                      }
-                    }
-                    toast.success(t("pieces.kitSubLocationUpdated"));
-                  }}
-                >
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder={t("pieces.subLocation")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Nenhuma</SelectItem>
-                    {pieceSubLocations.filter(s => {
-                      const parentLoc = pieceLocations.find(l => l.name === effectiveCategory);
-                      return parentLoc && s.location_id === parentLoc.id;
-                    }).map(sub => (
-                      <SelectItem key={sub.id} value={sub.name}>{sub.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
-          </div>
+        {canEdit && onUpdateKit && (
+          <KitLocationEditor
+            kit={kit}
+            category={effectiveCategory}
+            sub={effectiveSub}
+            pieces={piecesInKit.map(kp => kp.piece!).filter(Boolean)}
+            allPieces={allPieces}
+            existingKits={existingKits}
+            focusLocation={focusLocation}
+            onLocalChange={(c, sub) => {
+              userLocEditRef.current = { kitId: kit.id, category: c, sub };
+              setLocalCategory(c);
+              setLocalSubLocation(sub);
+            }}
+            onUpdateKit={onUpdateKit}
+            onUpdatePiece={onUpdatePiece}
+          />
         )}
         {!canEdit && effectiveCategory && (
           <div className="text-xs text-muted-foreground px-1">

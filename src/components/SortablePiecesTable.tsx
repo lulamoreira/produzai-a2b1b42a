@@ -90,7 +90,7 @@ interface SortableRowProps {
   onDistribute: (piece: CampaignPiece) => void;
   onMarkKitOnly: (piece: CampaignPiece) => void;
   onToggleMockup: (piece: CampaignPiece) => void;
-  onKitClick: (kit: CampaignKit) => void;
+  onKitClick: (kit: CampaignKit, opts?: { focusLocation?: boolean }) => void;
   onDeleteKit: (id: string) => void;
   onToggleKitMockup: (kit: CampaignKit) => void;
   onDuplicate: (piece: CampaignPiece) => void;
@@ -164,7 +164,19 @@ function SortableRow({
           </TableCell>
         )}
         {(!visibleColumns || visibleColumns.location) && (
-          <TableCell className="text-muted-foreground hidden sm:table-cell">{kitCategory || "—"}</TableCell>
+          <TableCell className="text-muted-foreground hidden sm:table-cell">
+            {canEditPieces ? (
+              <button
+                type="button"
+                title="Editar local e sublocal"
+                aria-label="Editar local e sublocal"
+                className="text-left cursor-pointer hover:underline hover:text-foreground"
+                onClick={() => onKitClick(kit, { focusLocation: true })}
+              >
+                {kitCategory || "—"}
+              </button>
+            ) : (kitCategory || "—")}
+          </TableCell>
         )}
         <TableCell>
           <button
@@ -486,7 +498,7 @@ interface SortablePiecesTableProps {
   onDistribute: (piece: CampaignPiece) => void;
   onMarkKitOnly: (piece: CampaignPiece) => void;
   onToggleMockup: (piece: CampaignPiece) => void;
-  onKitClick: (kit: CampaignKit) => void;
+  onKitClick: (kit: CampaignKit, opts?: { focusLocation?: boolean }) => void;
   onDeleteKit: (id: string) => void;
   onToggleKitMockup: (kit: CampaignKit) => void;
   onDuplicate: (piece: CampaignPiece) => void;
