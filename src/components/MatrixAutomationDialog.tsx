@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback, useEffect } from "react";
+import { FIELD_OPERATIONS, opMeta, parseFieldOperation, computeFieldQuantity, type FieldOperation } from "@/lib/matrixFieldOperation";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { supabase } from "@/integrations/supabase/client";
@@ -130,7 +131,7 @@ function filtrarLojas(stores: ClientStore[], grupo: FilterGroup): ClientStore[] 
   });
 }
 
-type Operation = "multiply" | "divide";
+type Operation = FieldOperation;
 
 /* ─── STORE_LIST: matching de nomes colados ──────────────── */
 
@@ -186,7 +187,7 @@ function migrateTemplate(tpl: any): { filtros: AutomationFilter[]; condicoes: Fi
   if (tpl.filter_field === "__multi_v2__") {
     try {
       const parsed = JSON.parse(tpl.filter_value);
-      const op: Operation = parsed.operation === "divide" ? "divide" : "multiply";
+      const op: Operation = parseFieldOperation(parsed.operation);
       return { filtros: parsed.filtros || [], condicoes: parsed.condicoes || [], operation: op };
     } catch {
       return { filtros: [createEmptyFilter()], condicoes: [], operation: "multiply" };
@@ -620,10 +621,7 @@ export default function MatrixAutomationDialog({
       const computed = items.map(it => {
         const factor = Number(it.quantity);
         if (!Number.isFinite(factor) || factor <= 0) return { ...it, quantity: 0 };
-        const q = op === "divide"
-          ? Math.ceil(baseValue / factor)
-          : Math.ceil(factor * baseValue);
-        return { ...it, quantity: q };
+        return { ...it, quantity: computeFieldQuantity(baseValue, factor, op) };
       }).filter(it => it.quantity > 0);
       return resolveItemsToPieces(computed);
     },
@@ -1626,9 +1624,8 @@ export default function MatrixAutomationDialog({
     }
     if ((tpl.kind ?? "fixed") === "by_field" && tpl.base_field) {
       const op = migrateTemplate(tpl).operation;
-      const sym = op === "divide" ? "÷" : "×";
-      const verb = op === "divide" ? "dividir por" : "multiplicar por";
-      base += ` · ${verb} ${getNumericFieldLabel(tpl.base_field)} (fator ${sym} valor)`;
+      const m = opMeta(op);
+      base += ` · ${m.verb} ${getNumericFieldLabel(tpl.base_field)} (${m.hint})`;
     }
     return base;
   };
@@ -2280,35 +2277,22 @@ export default function MatrixAutomationDialog({
 
                   {/* ── Operação (Multiplicar / Dividir) ── */}
                   <Label className="text-sm font-semibold mt-3 mb-2 block">Operação</Label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setOperation("multiply")}
-                      className={`text-left p-2.5 rounded-lg border transition-all ${
-                        operation === "multiply"
-                          ? "border-primary bg-primary/5 ring-1 ring-primary"
-                          : "border-border bg-background hover:border-primary/40"
-                      }`}
-                    >
-                      <p className="text-sm font-medium">Multiplicar</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        fator × valor do campo
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOperation("divide")}
-                      className={`text-left p-2.5 rounded-lg border transition-all ${
-                        operation === "divide"
-                          ? "border-primary bg-primary/5 ring-1 ring-primary"
-                          : "border-border bg-background hover:border-primary/40"
-                      }`}
-                    >
-                      <p className="text-sm font-medium">Dividir</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        fator ÷ valor do campo (arredonda p/ cima)
-                      </p>
-                    </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {FIELD_OPERATIONS.map(o => (
+                      <button
+                        key={o.key}
+                        type="button"
+                        onClick={() => setOperation(o.key)}
+                        className={`text-left p-2.5 rounded-lg border transition-all ${
+                          operation === o.key
+                            ? "border-primary bg-primary/5 ring-1 ring-primary"
+                            : "border-border bg-background hover:border-primary/40"
+                        }`}
+                      >
+                        <p className="text-sm font-medium">{o.label}</p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">{o.hint}</p>
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
@@ -2460,11 +2444,7 @@ export default function MatrixAutomationDialog({
                 <Label className="text-sm font-medium">{t("automation.selectItems")}</Label>
                 {kind === "by_field" && baseField && (
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Quantidade por loja = {operation === "divide" ? (
-                      <>fator do item ÷ <span className="font-semibold text-foreground">{getNumericFieldLabel(baseField)}</span> (arredondado p/ cima; lojas com valor 0 são ignoradas)</>
-                    ) : (
-                      <><span className="font-semibold text-foreground">{getNumericFieldLabel(baseField)}</span> × fator do item (abaixo)</>
-                    )}
+                    Quantidade por loja = <span className="font-semibold text-foreground">{getNumericFieldLabel(baseField)}</span> {opMeta(operation).symbol} fator do item (abaixo){operation === "divide" ? " — arredondado p/ cima" : ""}{operation === "subtract" ? " — resultado ≤ 0 não aplica" : ""}; lojas sem valor no campo são ignoradas
                   </p>
                 )}
                 {kind === "fixed" && pieceLocations.length > 0 && (
@@ -2543,7 +2523,7 @@ export default function MatrixAutomationDialog({
                         <span className="font-mono text-xs">{item.code}</span>
                         <span className="text-sm truncate flex-1">{item.name}</span>
                         {kind === "by_field" && (
-                          <span className="text-xs text-muted-foreground font-semibold">{operation === "divide" ? "÷" : "×"}</span>
+                          <span className="text-xs text-muted-foreground font-semibold">{opMeta(operation).symbol}</span>
                         )}
                         {kind === "copy_from" && (
                           <span className="text-[10px] text-muted-foreground">= valor da origem</span>
@@ -2553,7 +2533,7 @@ export default function MatrixAutomationDialog({
                           disabled={kind === "copy_from"}
                           onChange={e => updateItemQty(idx, parseInt(e.target.value) || 1)}
                           className="w-20 h-7 text-xs"
-                          title={kind === "by_field" ? (operation === "divide" ? "Fator (será dividido pelo valor do campo)" : "Fator multiplicador") : "Quantidade"}
+                          title={kind === "by_field" ? opMeta(operation).factorTitle : "Quantidade"}
                         />
                         <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => removeItem(idx)}>
                           <Trash2 className="w-3 h-3" />
@@ -2629,7 +2609,7 @@ export default function MatrixAutomationDialog({
                       <div className="flex flex-wrap gap-1 mt-1">
                         {(() => {
                           const tplOp = (tpl.kind ?? "fixed") === "by_field" ? migrateTemplate(tpl).operation : "multiply";
-                          const sym = (tpl.kind ?? "fixed") === "by_field" ? (tplOp === "divide" ? "f÷" : "f×") : "×";
+                          const sym = (tpl.kind ?? "fixed") === "by_field" ? `f${opMeta(tplOp).symbol}` : "×";
                           return tpl.items.map(it => (
                             <Badge key={`${it.type}-${it.id}`} variant="secondary" className="text-[10px]">
                               {it.type === "kit" ? "Kit" : ""} {it.code} {sym} {it.quantity}
