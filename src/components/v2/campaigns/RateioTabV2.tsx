@@ -63,6 +63,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { useBudgetPhase } from "@/hooks/useBudgetPhase";
 import RateioComparisonDialog from "./RateioComparisonDialog";
 import { GitCompare } from "lucide-react";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  rateioHistoryKey, loadHistory, saveHistory, pushHistory, planHistoryStep,
+  defaultHistoryLabel, canUndo as historyCanUndo, canRedo as historyCanRedo,
+  RATEIO_UNDO_CONFIRM_THRESHOLD, type RateioHistoryState, type RateioHistoryEntry,
+} from "@/lib/rateioHistory";
 
 /**
  * Retorna true abaixo do breakpoint `lg` (1024px) — celulares e tablets em retrato.
@@ -515,9 +524,37 @@ export default function RateioTabV2({
     return () => window.removeEventListener("keydown", onKey);
   }, [isFullscreen]);
 
-  // Undo/Redo history
-  const [history, setHistory] = useState<{ storeId: string; pieceId: string; oldVal: number; newVal: number }[][]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
+  // Undo/Redo history — um histórico por versão (ver src/lib/rateioHistory.ts),
+  // persistido em sessionStorage. A ref guarda sempre o estado mais recente para
+  // que escritas seguidas não percam passos (closure antiga).
+  const historyKey = rateioHistoryKey(campaignId, rateioSource, activeAdjustment?.id, effectiveNegSupplierId);
+  const historyKeyRef = useRef(historyKey);
+  const historyRef = useRef<RateioHistoryState>(loadHistory(historyKey));
+  const [historyState, setHistoryState] = useState<RateioHistoryState>(historyRef.current);
+  if (historyKeyRef.current !== historyKey) {
+    historyKeyRef.current = historyKey;
+    historyRef.current = loadHistory(historyKey);
+  }
+  useEffect(() => {
+    setHistoryState(historyRef.current);
+  }, [historyKey]);
+  const commitHistory = useCallback((key: string, updater: (prev: RateioHistoryState) => RateioHistoryState) => {
+    // Escrita que terminou depois de trocar de versão grava no histórico da versão de origem.
+    const base = key === historyKeyRef.current ? historyRef.current : loadHistory(key);
+    const next = updater(base);
+    saveHistory(key, next);
+    if (key === historyKeyRef.current) {
+      historyRef.current = next;
+      setHistoryState(next);
+    }
+  }, []);
+  const historyStepBusyRef = useRef(false);
+  const [confirmStep, setConfirmStep] = useState<null | { direction: "undo" | "redo"; entry: RateioHistoryEntry }>(null);
+  const viewHistory = historyKeyRef.current === historyKey ? historyState : historyRef.current;
+  const undoEntry = historyCanUndo(viewHistory) ? viewHistory.entries[viewHistory.index] : null;
+  const redoEntry = historyCanRedo(viewHistory) ? viewHistory.entries[viewHistory.index + 1] : null;
+  const undoTitle = undoEntry ? `Desfazer: ${undoEntry.label} (${undoEntry.changes.length} células)` : "Desfazer";
+  const redoTitle = redoEntry ? `Refazer: ${redoEntry.label} (${redoEntry.changes.length} células)` : "Refazer";
   
   const gridContainerRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -1028,6 +1065,8 @@ export default function RateioTabV2({
     });
 
     if (changes.length === 0) return;
+    const writeKey = historyKey;
+    const entryLabel = defaultHistoryLabel(label, changes.length);
 
     setLocalQtyOverrides(prev => {
       const next = { ...prev };
@@ -1050,9 +1089,12 @@ export default function RateioTabV2({
         srcToAdjPieceId
       });
 
-      const newHistory = [...history.slice(0, historyIndex + 1), changes].slice(-20);
-      setHistory(newHistory);
-      setHistoryIndex(newHistory.length - 1);
+      commitHistory(writeKey, (prev) => pushHistory(prev, {
+        id: (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
+        label: entryLabel,
+        createdAt: new Date().toISOString(),
+        changes,
+      }));
 
       // Força refetch imediato (não apenas marca como stale) e aguarda a
       // chegada dos dados frescos antes de liberar a UI, para que os totais
@@ -1170,30 +1212,36 @@ export default function RateioTabV2({
     }
   };
 
-  const handleUndo = async () => {
-    if (historyIndex < 0) return;
-    const entry = history[historyIndex];
-    const upserts: RateioUpsert[] = entry.map(e => ({
-      campaignId,
-      storeId: e.storeId,
-      pieceId: e.pieceId,
-      quantity: e.oldVal
-    })).filter(u => u.quantity > 0);
-    
-    const deletes = entry
-      .filter(e => e.oldVal === 0)
-      .map(e => ({ campaignId, storeId: e.storeId, pieceId: e.pieceId }));
-
+  const runHistoryStep = async (direction: "undo" | "redo", entry: RateioHistoryEntry) => {
+    if (historyStepBusyRef.current) return;
+    historyStepBusyRef.current = true;
+    const stepKey = historyKey;
     try {
-      await applyRateioBulk(upserts, deletes, {
-        isNegotiationView: rateioSource === 'negotiation',
-        negotiationSupplierId: effectiveNegSupplierId,
-        isCampaignNegView: hasCampaignNegRateio,
-        isAdjustmentView: rateioSource === 'adjustment',
-        adjustmentId: activeAdjustment?.id,
-        srcToAdjPieceId
+      const { apply, skipped } = planHistoryStep(entry, direction,
+        (sId, pId) => visibleQtyMap[`${sId}-${pId}`] || 0);
+      const upserts: RateioUpsert[] = apply.filter(a => a.quantity > 0).map(a => ({ campaignId, ...a }));
+      const deletes = apply.filter(a => a.quantity === 0)
+        .map(a => ({ campaignId, storeId: a.storeId, pieceId: a.pieceId }));
+      if (apply.length > 0) {
+        setLocalQtyOverrides(prev => {
+          const next = { ...prev };
+          apply.forEach(a => { next[`${a.storeId}-${a.pieceId}`] = a.quantity; });
+          return next;
+        });
+        await applyRateioBulk(upserts, deletes, {
+          isNegotiationView: rateioSource === 'negotiation',
+          negotiationSupplierId: effectiveNegSupplierId,
+          isCampaignNegView: hasCampaignNegRateio,
+          isAdjustmentView: rateioSource === 'adjustment',
+          adjustmentId: activeAdjustment?.id,
+          srcToAdjPieceId
+        });
+      }
+      commitHistory(stepKey, (prev) => {
+        const pos = prev.entries.findIndex(e => e.id === entry.id);
+        if (pos < 0) return prev;
+        return { ...prev, index: direction === "undo" ? pos - 1 : pos };
       });
-      setHistoryIndex(historyIndex - 1);
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["campaign_store_pieces", campaignId] }),
         queryClient.refetchQueries({ queryKey: ["campaign_negotiation_store_pieces", campaignId] }),
@@ -1201,48 +1249,51 @@ export default function RateioTabV2({
         queryClient.refetchQueries({ queryKey: ["adjustment_rateio_qty_map"] }),
       ]);
       queryClient.invalidateQueries({ queryKey: ["budget_negotiation_store_pieces"] });
-      toast.success("Desfeito");
+      const verb = direction === "undo" ? "Desfeito" : "Refeito";
+      if (skipped > 0) {
+        toast.warning(`${verb}: ${entry.label}. ${skipped} ${skipped === 1 ? "célula foi alterada depois e ficou como está" : "células foram alteradas depois e ficaram como estão"}.`);
+      } else {
+        toast.success(`${verb}: ${entry.label}`);
+      }
     } catch (err) {
-      toast.error("Erro ao desfazer");
+      console.error("Erro ao desfazer/refazer:", err);
+      toast.error(direction === "undo" ? "Erro ao desfazer" : "Erro ao refazer");
+    } finally {
+      historyStepBusyRef.current = false;
     }
   };
 
-  const handleRedo = async () => {
-    if (historyIndex >= history.length - 1) return;
-    const entry = history[historyIndex + 1];
-    const upserts: RateioUpsert[] = entry.map(e => ({
-      campaignId,
-      storeId: e.storeId,
-      pieceId: e.pieceId,
-      quantity: e.newVal
-    })).filter(u => u.quantity > 0);
-    
-    const deletes = entry
-      .filter(e => e.newVal === 0)
-      .map(e => ({ campaignId, storeId: e.storeId, pieceId: e.pieceId }));
-
-    try {
-      await applyRateioBulk(upserts, deletes, {
-        isNegotiationView: rateioSource === 'negotiation',
-        negotiationSupplierId: effectiveNegSupplierId,
-        isCampaignNegView: hasCampaignNegRateio,
-        isAdjustmentView: rateioSource === 'adjustment',
-        adjustmentId: activeAdjustment?.id,
-        srcToAdjPieceId
-      });
-      setHistoryIndex(historyIndex + 1);
-      await Promise.all([
-        queryClient.refetchQueries({ queryKey: ["campaign_store_pieces", campaignId] }),
-        queryClient.refetchQueries({ queryKey: ["campaign_negotiation_store_pieces", campaignId] }),
-        queryClient.refetchQueries({ queryKey: ["negotiation_store_pieces", effectiveNegSupplierId] }),
-        queryClient.refetchQueries({ queryKey: ["adjustment_rateio_qty_map"] }),
-      ]);
-      queryClient.invalidateQueries({ queryKey: ["budget_negotiation_store_pieces"] });
-      toast.success("Refeito");
-    } catch (err) {
-      toast.error("Erro ao refazer");
+  const requestHistoryStep = (direction: "undo" | "redo") => {
+    const cur = historyRef.current;
+    const entry = direction === "undo"
+      ? (historyCanUndo(cur) ? cur.entries[cur.index] : null)
+      : (historyCanRedo(cur) ? cur.entries[cur.index + 1] : null);
+    if (!entry) return;
+    if (entry.changes.length > RATEIO_UNDO_CONFIRM_THRESHOLD) {
+      setConfirmStep({ direction, entry });
+      return;
     }
+    void runHistoryStep(direction, entry);
   };
+  const handleUndo = () => requestHistoryStep("undo");
+  const handleRedo = () => requestHistoryStep("redo");
+  const historyShortcutRef = useRef(requestHistoryStep);
+  historyShortcutRef.current = requestHistoryStep;
+
+  // Ctrl/Cmd+Z desfaz, Ctrl/Cmd+Shift+Z refaz — fora de campos de texto e sem diálogo aberto.
+  useEffect(() => {
+    if (!isTabEditable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "z") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.preventDefault();
+      historyShortcutRef.current(e.shiftKey ? "redo" : "undo");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isTabEditable]);
 
   const saveCell = (cell: { storeId: string; pieceId: string }, rawValue: string) => {
     const qty = Math.max(0, parseInt(rawValue, 10) || 0);
@@ -1893,20 +1944,22 @@ export default function RateioTabV2({
                         <Button
                           variant="ghost"
                           size="icon"
-                          className={cn("h-11 w-11", historyIndex < 0 ? "text-stone-300" : "text-stone-600")}
+                          className={cn("h-11 w-11", !undoEntry ? "text-stone-300" : "text-stone-600")}
                           onClick={handleUndo}
-                          disabled={historyIndex < 0}
-                          aria-label="Desfazer"
+                          disabled={!undoEntry}
+                          aria-label={undoTitle}
+                          title={undoTitle}
                         >
                           <Undo2 className="w-4 h-4" />
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
-                          className={cn("h-11 w-11", historyIndex >= history.length - 1 ? "text-stone-300" : "text-stone-600")}
+                          className={cn("h-11 w-11", !redoEntry ? "text-stone-300" : "text-stone-600")}
                           onClick={handleRedo}
-                          disabled={historyIndex >= history.length - 1}
-                          aria-label="Refazer"
+                          disabled={!redoEntry}
+                          aria-label={redoTitle}
+                          title={redoTitle}
                         >
                           <Redo2 className="w-4 h-4" />
                         </Button>
@@ -2029,18 +2082,22 @@ export default function RateioTabV2({
                         <Button 
                           variant="ghost" 
                           size="icon" 
-                          className={cn("h-8 w-8", historyIndex < 0 ? "text-stone-300" : "text-stone-600 hover:text-stone-900")}
+                          className={cn("h-8 w-8", !undoEntry ? "text-stone-300" : "text-stone-600 hover:text-stone-900")}
                           onClick={handleUndo}
-                          disabled={historyIndex < 0}
+                          disabled={!undoEntry}
+                          aria-label={undoTitle}
+                          title={undoTitle}
                         >
                           <Undo2 className="w-3.5 h-3.5" />
                         </Button>
                         <Button 
                           variant="ghost" 
                           size="icon" 
-                          className={cn("h-8 w-8", historyIndex >= history.length - 1 ? "text-stone-300" : "text-stone-600 hover:text-stone-900")}
+                          className={cn("h-8 w-8", !redoEntry ? "text-stone-300" : "text-stone-600 hover:text-stone-900")}
                           onClick={handleRedo}
-                          disabled={historyIndex >= history.length - 1}
+                          disabled={!redoEntry}
+                          aria-label={redoTitle}
+                          title={redoTitle}
                         >
                           <Redo2 className="w-3.5 h-3.5" />
                         </Button>
@@ -2897,6 +2954,31 @@ export default function RateioTabV2({
         onEditStoreRateio={canEditCampaignStores && isTabEditable ? handleReviewEditStore : undefined}
         editKitPieces={activeKitPieces}
       />
+
+      <AlertDialog open={!!confirmStep} onOpenChange={(o) => { if (!o) setConfirmStep(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmStep?.direction === "redo" ? "Refazer" : "Desfazer"} "{confirmStep?.entry.label}"?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmStep?.direction === "redo"
+                ? `${confirmStep?.entry.changes.length} células voltam ao valor aplicado.`
+                : `${confirmStep?.entry.changes.length} células voltam ao valor anterior.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => {
+              const step = confirmStep;
+              setConfirmStep(null);
+              if (step) void runHistoryStep(step.direction, step.entry);
+            }}>
+              {confirmStep?.direction === "redo" ? "Refazer" : "Desfazer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={isPasteModalOpen} onOpenChange={setIsPasteModalOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-0 overflow-hidden">

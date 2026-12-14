@@ -1,0 +1,1 @@
+- Rateio undo/redo history is kept per version key (campaign+source+adjustment+negotiation supplier) in the pure rateioHistory module, persisted in sessionStorage; undo/redo only reverts cells still at the expected value, so later manual edits are never overwritten.
