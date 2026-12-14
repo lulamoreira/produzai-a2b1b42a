@@ -1,0 +1,1 @@
+- Matrix "Ajustar quantidades existentes" computes changes only in pure matrixAdjustExisting (kits change components by kit delta × qty-per-kit, preserving loose pieces; cells ≤0 untouched); config is saved as filter_value.adjust and writes go through applyBulk so undo history applies.
