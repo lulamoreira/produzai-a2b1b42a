@@ -47,3 +47,4 @@
 - Rateio TÁ CERTO saves a 'caso' justification (buildJustRow); TÁ ERRADO lists stores (pure rateioFixFinding) and edits via the ficha.
 - "Exportar para campanha" plans/verifies in pure exportToCampaign and writes only in exportToCampaignRun; the origin is only read and rollback deletes only destination rows/files it created.
 - Store logistics type resolves only via deliveryType: campaign screens use the campaign_store_status override over the client_stores default (edited only in client setup); the supplier portal reads them via its token RPC.
+- Matrix "Ajustar quantidades existentes" computes changes only in pure matrixAdjustExisting (kits change components by kit delta × qty-per-kit, preserving loose pieces; cells ≤0 untouched); config is saved as filter_value.adjust and writes go through applyBulk so undo history applies.

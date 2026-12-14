@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect } from "react";
+import { buildAdjustChanges, findAdjustConflicts, isValidAdjustValue, parseAdjustConfig, type AdjustConfig } from "@/lib/matrixAdjustExisting";
+import { AdjustExistingPanel } from "@/components/Matrix/AdjustExistingPanel";
 import { FIELD_OPERATIONS, opMeta, parseFieldOperation, computeFieldQuantity, type FieldOperation } from "@/lib/matrixFieldOperation";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -298,6 +300,11 @@ export default function MatrixAutomationDialog({
   /** chaves dos campos exibidos ao escolher/conferir lojas (só apresentação) */
   const [slDisplayFields, setSlDisplayFields] = useState<string[]>(["city", "state"]);
 
+  // Adjust-existing mode state (items reuse selectedItems)
+  const [adjustOp, setAdjustOp] = useState<FieldOperation>("multiply");
+  const [adjustValue, setAdjustValue] = useState<string>("2");
+  const [adjustSummary, setAdjustSummary] = useState<{ cells: number; stores: number; kept: number } | null>(null);
+
   // Reset operation when leaving by_field mode
   useEffect(() => {
     if (kind !== "by_field") setOperation("multiply");
@@ -394,6 +401,9 @@ export default function MatrixAutomationDialog({
       setEditingId(null);
       setBulkLoc("");
       setBulkQty(1);
+      setAdjustOp("multiply");
+      setAdjustValue("2");
+      setAdjustSummary(null);
     }
   }, [open]);
 
@@ -643,6 +653,22 @@ export default function MatrixAutomationDialog({
     }
     return min === Infinity ? 0 : min;
   }, [kitPieces, qtyMap]);
+
+  const pieceLabelById = useCallback((id: string) => {
+    const p = pieces.find(x => x.id === id);
+    return p ? `${p.code} ${p.name}` : `Peça ${id.slice(0, 6)}`;
+  }, [pieces]);
+
+  /** ADJUST_EXISTING: changes for the given stores (only cells that already have quantity). */
+  const computeAdjust = useCallback((storeList: ClientStore[], items: SelectedItem[], cfg: AdjustConfig) =>
+    buildAdjustChanges({ storeIds: storeList.map(s => s.id), items, kitPieces, qtyMap, pieceLabel: pieceLabelById, config: cfg }),
+  [kitPieces, qtyMap, pieceLabelById]);
+
+  const adjustConflicts = useMemo(
+    () => (kind === "adjust_existing" ? findAdjustConflicts(selectedItems, kitPieces) : []),
+    [kind, selectedItems, kitPieces],
+  );
+  const adjustValueNum = Number(String(adjustValue).replace(",", "."));
 
   /** Read the numeric value of the SOURCE column (piece or kit) for one store. */
   const readCopySourceValue = useCallback(
@@ -910,6 +936,23 @@ export default function MatrixAutomationDialog({
       return;
     }
 
+    if (kind === "adjust_existing") {
+      if (!isValidAdjustValue(adjustValueNum)) { toast.error("Informe um valor maior que zero."); return; }
+      if (adjustConflicts.length > 0) { toast.error("Resolva os itens marcados em duplicidade (peça dentro de kit marcado)."); return; }
+      const filteredStores = filtrarLojas(stores, filterGroup);
+      const nameById = new Map(stores.map(s => [s.id, s.name]));
+      const { changes, storesWithoutQty } = computeAdjust(filteredStores, selectedItems, { operation: adjustOp, value: adjustValueNum });
+      if (changes.length === 0) { toast.info("Nenhuma quantidade existente muda com esta operação."); return; }
+      setPreview(changes.map(c => ({
+        storeId: c.storeId, storeName: nameById.get(c.storeId) || "", group: "update" as const,
+        pieceId: c.pieceId, pieceName: c.label, currentQty: c.before, newQty: c.after, action: "keep" as const,
+      })));
+      setAdjustSummary({ cells: changes.length, stores: new Set(changes.map(c => c.storeId)).size, kept: storesWithoutQty });
+      setOutsideActions({});
+      setStep(2);
+      return;
+    }
+
     // Check for custom field validity
     for (const filtro of validFilters) {
       if (filtro.campo.startsWith("custom_field_")) {
@@ -1080,8 +1123,18 @@ export default function MatrixAutomationDialog({
     op: Operation = "multiply",
     srcType: "piece" | "kit" = "piece",
     srcId: string = "",
+    adjust: AdjustConfig | null = null,
   ): Promise<{ updated: number; kept: number; zeroed: number }> => {
     const matching = filtrarLojas(stores, fg);
+    if (k === "adjust_existing") {
+      if (!adjust || !isValidAdjustValue(adjust.value)) throw new Error("Valor do ajuste inválido.");
+      if (findAdjustConflicts(items, kitPieces).length > 0) throw new Error("Peça marcada também está num kit marcado.");
+      const { changes } = computeAdjust(matching, items, adjust);
+      const ups = changes.filter(c => c.after > 0).map(c => ({ campaignId, storeId: c.storeId, pieceId: c.pieceId, quantity: c.after }));
+      const dels = changes.filter(c => c.after <= 0).map(c => ({ campaignId, storeId: c.storeId, pieceId: c.pieceId }));
+      if (changes.length > 0) await applyBulk("Automação (ajustar existentes)", ups, dels);
+      return { updated: new Set(changes.map(c => c.storeId)).size, kept: 0, zeroed: dels.length };
+    }
     const matchingIds = new Set(matching.map(s => s.id));
     const nonMatchingStores = stores.filter(s => !matchingIds.has(s.id));
 
@@ -1229,6 +1282,9 @@ export default function MatrixAutomationDialog({
     if (kind === "copy_from" && !copySourceId) {
       toast.error("Selecione a peça/kit de ORIGEM."); return;
     }
+    if (kind === "adjust_existing" && (!isValidAdjustValue(adjustValueNum) || adjustConflicts.length > 0)) {
+      toast.error("Confira o valor e os itens marcados antes de salvar."); return;
+    }
     try {
       const filterValue = kind === "replacement"
         ? JSON.stringify({
@@ -1243,6 +1299,7 @@ export default function MatrixAutomationDialog({
             condicoes: filterGroup.condicoes,
             operation,
             ...(kind === "copy_from" ? { copySourceType, copySourceId } : {}),
+            ...(kind === "adjust_existing" ? { adjust: { operation: adjustOp, value: adjustValueNum } } : {}),
           });
 
       const payload = {
@@ -1297,6 +1354,10 @@ export default function MatrixAutomationDialog({
     }
   };
 
+  const parseAdjustFromTpl = (tpl: typeof templates[0]): AdjustConfig => {
+    try { return parseAdjustConfig(JSON.parse(tpl.filter_value).adjust); } catch { return parseAdjustConfig(null); }
+  };
+
   // Load template into form (read-only "carregar" — não entra em modo edição)
   const loadTemplate = (tpl: typeof templates[0]) => {
     const tplKind = tpl.kind ?? "fixed";
@@ -1317,6 +1378,11 @@ export default function MatrixAutomationDialog({
         const c = parseCopyFromTpl(tpl);
         setCopySourceType(c.copySourceType);
         setCopySourceId(c.copySourceId);
+      }
+      if (tplKind === "adjust_existing") {
+        const a = parseAdjustFromTpl(tpl);
+        setAdjustOp(a.operation);
+        setAdjustValue(String(a.value));
       }
     }
     setKind(tplKind);
@@ -1346,6 +1412,11 @@ export default function MatrixAutomationDialog({
         const c = parseCopyFromTpl(tpl);
         setCopySourceType(c.copySourceType);
         setCopySourceId(c.copySourceId);
+      }
+      if (tplKind === "adjust_existing") {
+        const a = parseAdjustFromTpl(tpl);
+        setAdjustOp(a.operation);
+        setAdjustValue(String(a.value));
       }
     }
     setKind(tplKind);
@@ -1457,6 +1528,7 @@ export default function MatrixAutomationDialog({
             migrated.operation,
             c.copySourceType,
             c.copySourceId,
+            tplKind === "adjust_existing" ? parseAdjustFromTpl(tpl) : null,
           );
         }
         results.push({
@@ -1581,7 +1653,9 @@ export default function MatrixAutomationDialog({
       ? !!replacementPieceId && (replaceAnyNonZero || replacementSourceQtys.length > 0)
       : kind === "copy_from"
         ? selectedItems.length > 0 && !!copySourceId
-        : selectedItems.length > 0 && (kind === "fixed" || !!baseField);
+        : kind === "adjust_existing"
+          ? selectedItems.length > 0 && isValidAdjustValue(adjustValueNum) && adjustConflicts.length === 0
+          : selectedItems.length > 0 && (kind === "fixed" || !!baseField);
   const applyingToAll = !hasValidFilters;
 
   // Stores within filter that have a valid numeric value in baseField
@@ -1603,6 +1677,10 @@ export default function MatrixAutomationDialog({
         ? "qualquer valor ≠ 0"
         : `qty=${r.replacementSourceQtys.join(",")}`;
       return `${pieceLabel}: ${src} → ${r.replacementTargetQty}`;
+    }
+    if ((tpl.kind ?? "fixed") === "adjust_existing") {
+      const a = parseAdjustFromTpl(tpl);
+      return `Ajustar existentes · ${opMeta(a.operation).symbol}${String(a.value).replace(".", ",")} · ${tpl.items.length} ${tpl.items.length === 1 ? "item" : "itens"}`;
     }
     let base: string;
     if (tpl.filter_field === "__multi_v2__") {
@@ -1925,6 +2003,20 @@ export default function MatrixAutomationDialog({
                     <p className="text-sm font-medium">Aplicar por lista de lojas</p>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
                       Cole os nomes das lojas e aplique só nelas
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKind("adjust_existing")}
+                    className={`text-left p-3 rounded-lg border transition-all ${
+                      kind === "adjust_existing"
+                        ? "border-primary bg-primary/5 ring-1 ring-primary"
+                        : "border-border bg-background hover:border-primary/40"
+                    }`}
+                  >
+                    <p className="text-sm font-medium">Ajustar quantidades existentes</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Multiplica, divide, soma ou subtrai a quantidade que cada loja já tem nos itens marcados
                     </p>
                   </button>
                 </div>
@@ -2440,6 +2532,19 @@ export default function MatrixAutomationDialog({
               </div>
 
               {/* Items selection */}
+              {kind === "adjust_existing" ? (
+                <AdjustExistingPanel
+                  pieces={pieces}
+                  kits={kits}
+                  selected={selectedItems}
+                  onSelectedChange={items => setSelectedItems(items.map(i => ({ ...i, quantity: 1 })))}
+                  operation={adjustOp}
+                  onOperationChange={setAdjustOp}
+                  value={adjustValue}
+                  onValueChange={setAdjustValue}
+                  conflicts={adjustConflicts}
+                />
+              ) : (
               <div>
                 <Label className="text-sm font-medium">{t("automation.selectItems")}</Label>
                 {kind === "by_field" && baseField && (
@@ -2543,6 +2648,7 @@ export default function MatrixAutomationDialog({
                   </div>
                 )}
               </div>
+              )}
               </>
               )}
               {/* Action buttons */}
@@ -2816,6 +2922,11 @@ export default function MatrixAutomationDialog({
                     Ignoradas / sem correspondência ({slIgnoredNames.length}): {slIgnoredNames.join(", ")}
                   </p>
                 )}
+              </div>
+            )}
+            {kind === "adjust_existing" && adjustSummary && (
+              <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
+                {adjustSummary.cells} {adjustSummary.cells === 1 ? "célula alterada" : "células alteradas"} em {adjustSummary.stores} {adjustSummary.stores === 1 ? "loja" : "lojas"}; {adjustSummary.kept} {adjustSummary.kept === 1 ? "loja sem quantidade foi mantida" : "lojas sem quantidade foram mantidas"}.
               </div>
             )}
             {/* Group ✅ */}

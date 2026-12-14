@@ -211,6 +211,13 @@
       "when": 1796667929395,
       "tag": "0029_get_campaign_people",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797272354115,
+      "tag": "0030_automation_kind_adjust_existing",
+      "breakpoints": true
     }
   ]
 }
