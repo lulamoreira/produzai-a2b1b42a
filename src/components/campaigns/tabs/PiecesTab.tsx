@@ -1110,6 +1110,7 @@ export default function PiecesTab({
           kit_id: novoKit.id,
           piece_id: novaPeca.id,
           quantity: kp.quantity ?? 1,
+          keepKitQuantity: false,
         });
       }
     }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { fillNewKitPieceQuantities } from "@/lib/kitNewPieceFillRun";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { supabasePaginate } from "@/lib/supabasePaginate";
@@ -1781,7 +1782,12 @@ export function useReorderCampaignKitPieces() {
 export function useAddCampaignKitPiece() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (kitPiece: { kit_id: string; piece_id: string; quantity?: number }) => {
+    /**
+     * keepKitQuantity (padrão true): a peça nova recebe, em cada loja, a
+     * quantidade que o kit já tinha — incluir uma peça nunca zera o kit.
+     * Fluxos que montam um kit novo passam false.
+     */
+    mutationFn: async (kitPiece: { kit_id: string; piece_id: string; quantity?: number; keepKitQuantity?: boolean }) => {
       // Compute next display_order for this kit
       const { data: existing } = await supabase
         .from("campaign_kit_pieces")
@@ -1797,8 +1803,31 @@ export function useAddCampaignKitPiece() {
         display_order: nextOrder,
       });
       if (error) throw error;
+
+      if (kitPiece.keepKitQuantity === false) return;
+      try {
+        const filled = await fillNewKitPieceQuantities({
+          kitId: kitPiece.kit_id,
+          pieceId: kitPiece.piece_id,
+          qtyPerKit: kitPiece.quantity ?? 1,
+        });
+        if (filled > 0) {
+          toast.success(`Quantidade do kit mantida: a peça incluída recebeu a quantidade do kit em ${filled} loja(s).`);
+        }
+      } catch (e: any) {
+        console.error("Falha ao manter as quantidades do kit:", e);
+        toast.error(
+          "A peça foi incluída no kit, mas não consegui copiar para ela a quantidade do kit. O kit pode aparecer zerado no Rateio até a peça receber quantidade: " +
+            (e?.message ?? e),
+          { duration: 12000 },
+        );
+      }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["campaign_kit_pieces"] }); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["campaign_kit_pieces"] });
+      qc.invalidateQueries({ queryKey: ["campaign_store_pieces"] });
+      qc.invalidateQueries({ queryKey: ["budget_negotiation_store_pieces"] });
+    },
     onError: (e) => toast.error("Erro: " + e.message),
   });
 }

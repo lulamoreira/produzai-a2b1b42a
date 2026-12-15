@@ -157,7 +157,7 @@ interface CreateKitDialogProps {
   existingPieces?: CampaignPiece[];
   allKitPieces?: CampaignKitPiece[];
   onCreateKit: (kit: { campaign_id: string; name: string; code: number; is_new?: boolean; display_order?: number }) => Promise<CampaignKit>;
-  onAddKitPiece: (kitPiece: { kit_id: string; piece_id: string }) => Promise<void>;
+  onAddKitPiece: (kitPiece: { kit_id: string; piece_id: string; keepKitQuantity?: boolean }) => Promise<void>;
   onUpdateKit: (kit: { id: string; image_url?: string | null; is_new?: boolean }) => Promise<CampaignKit>;
   onUpdatePiece?: (piece: Partial<CampaignPiece> & { id: string }) => Promise<void>;
   preSelectedPieceIds?: string[];
@@ -218,7 +218,7 @@ export function CreateKitDialog({
       // If we have preselected pieces, add them all
       if (preSelectedPieceIds.length > 0) {
         for (const pid of preSelectedPieceIds) {
-          await onAddKitPiece({ kit_id: kit.id, piece_id: pid });
+          await onAddKitPiece({ kit_id: kit.id, piece_id: pid, keepKitQuantity: false });
           if (onUpdatePiece) {
             await onUpdatePiece({ id: pid, kit_only: true });
           }
@@ -233,7 +233,7 @@ export function CreateKitDialog({
 
   const handleAddPiece = async (pieceId: string) => {
     if (!createdKit) return;
-    await onAddKitPiece({ kit_id: createdKit.id, piece_id: pieceId });
+    await onAddKitPiece({ kit_id: createdKit.id, piece_id: pieceId, keepKitQuantity: false });
     setSelectedPieceIds(prev => [...prev, pieceId]);
   };
 

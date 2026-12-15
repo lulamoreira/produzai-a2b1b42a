@@ -1,0 +1,1 @@
+- Adding a piece to an existing kit goes through useAddCampaignKitPiece, which fills the new piece per store with the kit's prior quantity × qty-per-kit (pure kitNewPieceFill, never lowering) so the derived kit value is preserved; only flows building a brand-new kit pass keepKitQuantity: false.
