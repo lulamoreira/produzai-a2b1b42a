@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
 import { getThumbnailUrl } from "@/lib/imageUrl";
 import {
   DndContext,
@@ -25,8 +26,14 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { GripVertical, Edit3, Trash2, CheckSquare, Package, Palette, Copy, MoreVertical, Flag, Send } from "lucide-react";
+import { GripVertical, Edit3, Trash2, CheckSquare, Package, Palette, Copy, MoreVertical, Flag, Send, ChevronRight, ChevronDown } from "lucide-react";
 import { describeSupplierChange, type ResolvedSupplierChange } from "@/lib/supplierChangeMarkers";
+import {
+  kitChildRowId,
+  orderedKitChildren,
+  collectSelectablePieceIds,
+  type KitChildItem,
+} from "@/lib/piecesKitExpand";
 import PieceThumbnail from "@/components/PieceThumbnail";
 import PieceImageDropZone from "@/components/PieceImageDropZone";
 import KitImageDropZone from "@/components/KitImageDropZone";
@@ -117,6 +124,258 @@ interface SortableRowProps {
   onExportPiece?: (piece: CampaignPiece) => void;
   /** When set, the ⋮ menu offers "Exportar kit para campanha". */
   onExportKit?: (kit: CampaignKit) => void;
+  /** Kit expand/collapse controls (active only when showKitPieces is false and kit has pieces). */
+  canExpandKit?: boolean;
+  isKitExpanded?: boolean;
+  onToggleExpandKit?: (kitId: string) => void;
+}
+
+interface PieceTableRowProps {
+  piece: CampaignPiece;
+  pieceTotal: number;
+  canEditPieces: boolean;
+  canDeletePieces: boolean;
+  onEdit: (piece: CampaignPiece) => void;
+  onDelete: (id: string) => void;
+  onDistribute: (piece: CampaignPiece) => void;
+  onMarkKitOnly: (piece: CampaignPiece) => void;
+  onToggleMockup: (piece: CampaignPiece) => void;
+  onDuplicate: (piece: CampaignPiece) => void;
+  isDistributed: boolean;
+  customFieldLabels?: (string | null)[];
+  visibleColumns?: Record<string, boolean>;
+  selectedPieceIds?: string[];
+  onToggleSelection?: (id: string) => void;
+  hasStoreCategory?: boolean;
+  parentKitName?: string;
+  supplierChange?: ResolvedSupplierChange;
+  onFlagSupplierChange?: (target: SupplierChangeFlagTarget) => void;
+  onExportPiece?: (piece: CampaignPiece) => void;
+  /** Drag-and-drop wiring (omitted for expanded kit child rows). */
+  rowRef?: (node: HTMLElement | null) => void;
+  rowStyle?: CSSProperties;
+  dragHandle?: ReactNode;
+  /** True when rendered as an expanded child row directly below its kit. */
+  isKitChild?: boolean;
+  /** Quantity of this piece inside the expanded parent kit (shows ×N badge when > 1). */
+  kitQuantity?: number;
+}
+
+function PieceTableRow({
+  piece, pieceTotal, canEditPieces, canDeletePieces,
+  onEdit, onDelete, onDistribute, onMarkKitOnly, onToggleMockup, onDuplicate,
+  isDistributed, customFieldLabels, visibleColumns,
+  selectedPieceIds, onToggleSelection, hasStoreCategory = true, parentKitName,
+  supplierChange, onFlagSupplierChange, onExportPiece,
+  rowRef, rowStyle, dragHandle, isKitChild = false, kitQuantity,
+}: PieceTableRowProps) {
+  const { t } = useTranslation();
+  const isSelected = selectedPieceIds?.includes(piece.id) ?? false;
+  const isKitPiece = !!piece.kit_only;
+  const showKitBadge = isKitPiece || isKitChild;
+  const isOptimistic = piece.id.startsWith("optimistic-");
+
+  return (
+    <TableRow
+      ref={rowRef}
+      style={rowStyle}
+      className={cn(
+        isKitChild
+          ? isSelected
+            ? "bg-primary/10 hover:bg-primary/15"
+            : "bg-primary/[0.03] hover:bg-primary/[0.07]"
+          : isSelected
+            ? "bg-primary/5 hover:bg-primary/10"
+            : isKitPiece
+              ? "bg-muted/40 hover:bg-muted/60"
+              : undefined,
+      )}
+    >
+      <TableCell className={cn("w-10 p-2", isKitChild && "border-l-2 border-l-primary/60")}>
+        <div className="flex justify-center">
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <div>
+                  <Checkbox
+                    checked={isSelected}
+                    onCheckedChange={() => onToggleSelection?.(piece.id)}
+                    aria-label={showKitBadge ? "Selecionar peça de kit" : "Selecionar peça"}
+                  />
+                </div>
+              </TooltipTrigger>
+              {piece.kit_only && (
+                <TooltipContent>
+                  <p>Selecionar para recotação — o kit pai será incluído automaticamente.</p>
+                </TooltipContent>
+              )}
+            </Tooltip>
+          </TooltipProvider>
+        </div>
+      </TableCell>
+      {canEditPieces && (
+        <TableCell className="w-8 p-1">
+          {dragHandle}
+        </TableCell>
+      )}
+      {(!visibleColumns || visibleColumns.code) && (
+        <TableCell>
+          <div className={cn("flex items-center gap-2", showKitBadge && "ml-4")}>
+            <PieceImageDropZone piece={piece} canEdit={canEditPieces} />
+            <span className="font-bold text-primary">{piece.code}</span>
+          </div>
+        </TableCell>
+      )}
+      {(!visibleColumns || visibleColumns.location) && (
+        <TableCell className="text-muted-foreground hidden sm:table-cell">
+          {canEditPieces && !isOptimistic ? (
+            <button
+              type="button"
+              title="Editar local e sublocal"
+              aria-label="Editar local e sublocal"
+              className="text-left cursor-pointer hover:underline hover:text-foreground"
+              onClick={() => onEdit({ ...piece, __focusLocation: true } as CampaignPiece)}
+            >
+              {piece.sub_location ? `${piece.category} / ${piece.sub_location}` : piece.category}
+            </button>
+          ) : (piece.sub_location ? `${piece.category} / ${piece.sub_location}` : piece.category)}
+        </TableCell>
+      )}
+      <TableCell>
+        <button
+          className="font-medium text-left hover:text-primary hover:underline transition-colors w-full disabled:opacity-60 disabled:cursor-not-allowed"
+          onClick={() => onEdit(piece)}
+          disabled={isOptimistic}
+        >
+          <span className={cn("flex items-center gap-1.5 flex-wrap", showKitBadge && "ml-4")}>
+            {piece.name}
+            {showKitBadge && (
+              <span className="inline-flex items-center gap-1 text-[10px] bg-primary/10 text-primary font-semibold px-1.5 py-0.5 rounded whitespace-nowrap">
+                <Package className="w-3 h-3" />
+                {t("pieces.kitPieceBadge")}
+              </span>
+            )}
+            {isKitChild && (kitQuantity ?? 1) > 1 && (
+              <span className="inline-flex items-center text-[10px] bg-secondary text-secondary-foreground border border-border font-semibold px-1.5 py-0.5 rounded whitespace-nowrap">
+                ×{kitQuantity} no kit
+              </span>
+            )}
+            {piece.is_mockup && <span className="text-[10px] bg-amber-500/20 text-amber-700 font-bold px-1.5 py-0.5 rounded">{t("common.mockup")}</span>}
+            {(piece as any).is_new && <span className="bg-green-500 text-white text-[9px] px-1.5 rounded-full font-bold">{t("common.new")}</span>}
+            <SupplierChangeBadge marker={supplierChange} />
+          </span>
+          {showKitBadge && parentKitName && (
+            <span className={cn("block text-xs text-muted-foreground italic", isKitChild && "ml-4")}>↳ Kit: {parentKitName}</span>
+          )}
+        </button>
+      </TableCell>
+      {(!visibleColumns || visibleColumns.size) && (
+        <TableCell className="text-sm text-muted-foreground hidden md:table-cell w-[140px] min-w-[140px] whitespace-nowrap">{piece.size || "—"}</TableCell>
+      )}
+      {hasStoreCategory && (!visibleColumns || visibleColumns.store_category) && (
+        <TableCell className="hidden lg:table-cell">
+          {piece.store_category ? (
+            <span className="text-xs bg-accent text-accent-foreground px-2 py-0.5 rounded">{piece.store_category}</span>
+          ) : "—"}
+        </TableCell>
+      )}
+      {(!visibleColumns || visibleColumns.specification) && (
+        <TableCell className="text-sm text-muted-foreground hidden lg:table-cell min-w-[420px] max-w-[720px]">
+          <ExpandableText text={piece.specification ?? ""} />
+        </TableCell>
+      )}
+      {(!visibleColumns || visibleColumns.installation_instructions) && (
+        <TableCell className="text-sm text-muted-foreground hidden xl:table-cell min-w-[250px] max-w-[400px]">
+          <ExpandableText text={piece.installation_instructions ?? ""} />
+        </TableCell>
+      )}
+
+      {customFieldLabels?.map((label, i) => {
+        if (!label) return null;
+        if (visibleColumns && !visibleColumns[`custom_field_${i + 1}`]) return null;
+        const value = (piece as any)[`custom_field_${i + 1}`];
+        return <TableCell key={`custom-${i}`} className="text-sm text-muted-foreground hidden xl:table-cell whitespace-nowrap">{value || "—"}</TableCell>;
+      })}
+
+      <TableCell className="text-center font-semibold">{pieceTotal}</TableCell>
+      {(canEditPieces || canDeletePieces) && (
+        <TableCell>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={t("common.actions")} disabled={isOptimistic}>
+                <MoreVertical className="w-4 h-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[240px]">
+              {canEditPieces && (
+                <CampaignPieceImageUpload piece={piece} canEdit asMenuItem />
+              )}
+              {canEditPieces && (
+                <DropdownMenuItem onClick={() => onDistribute(piece)} disabled={isOptimistic}>
+                  <CheckSquare className={`w-4 h-4 mr-2 ${isDistributed ? "text-primary" : ""}`} />
+                  {isDistributed ? t("pieces.removeFromAllStores") : t("pieces.distributeToCompatible")}
+                </DropdownMenuItem>
+              )}
+              {canEditPieces && (
+                <DropdownMenuItem onClick={() => onMarkKitOnly(piece)} disabled={isOptimistic}>
+                  <Package className="w-4 h-4 mr-2" /> {t("pieces.markKitOnly")}
+                </DropdownMenuItem>
+              )}
+              {canEditPieces && (
+                <DropdownMenuItem onClick={() => onToggleMockup(piece)} disabled={isOptimistic}>
+                  <Palette className={`w-4 h-4 mr-2 ${piece.is_mockup ? "text-amber-600" : ""}`} />
+                  {piece.is_mockup ? t("pieces.removeMockup") : t("pieces.markMockup")}
+                </DropdownMenuItem>
+              )}
+              {canEditPieces && onFlagSupplierChange && (
+                <DropdownMenuItem onClick={() => onFlagSupplierChange({ kind: "piece", id: piece.id, code: piece.code, name: piece.name })} disabled={isOptimistic}>
+                  <Flag className={`w-4 h-4 mr-2 ${supplierChange ? "text-warning" : ""}`} />
+                  {supplierChange ? "Editar sinalização ao fornecedor" : "Sinalizar ao fornecedor"}
+                </DropdownMenuItem>
+              )}
+              {canEditPieces && (
+                <DropdownMenuItem onClick={() => onDuplicate(piece)} disabled={isOptimistic}>
+                  <Copy className="w-4 h-4 mr-2" /> {t("pieces.duplicatePiece")}
+                </DropdownMenuItem>
+              )}
+              {canEditPieces && onExportPiece && (
+                <DropdownMenuItem onClick={() => onExportPiece(piece)} disabled={isOptimistic}>
+                  <Send className="w-4 h-4 mr-2" /> Exportar para campanha
+                </DropdownMenuItem>
+              )}
+              {canEditPieces && (
+                <DropdownMenuItem onClick={() => onEdit(piece)} disabled={isOptimistic}>
+                  <Edit3 className="w-4 h-4 mr-2" /> {t("pieces.editPiece")}
+                </DropdownMenuItem>
+              )}
+              {canDeletePieces && (
+                <>
+                  <DropdownMenuSeparator />
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <DropdownMenuItem onSelect={(e) => e.preventDefault()} disabled={isOptimistic} className="text-destructive focus:text-destructive">
+                        <Trash2 className="w-4 h-4 mr-2" /> {t("pieces.deletePiece")}
+                      </DropdownMenuItem>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>{t("pieces.deletePieceQuestion")}</AlertDialogTitle>
+                        <AlertDialogDescription>{t("pieces.deletePieceDesc")}</AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => onDelete(piece.id)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">{t("common.delete")}</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </TableCell>
+      )}
+    </TableRow>
+  );
 }
 
 function SortableRow({
@@ -125,6 +384,7 @@ function SortableRow({
   isDistributed, kitCategory, customFieldLabels, visibleColumns,
   selectedPieceIds, onToggleSelection, disableDrag, hasStoreCategory = true, parentKitName,
   supplierChange, onFlagSupplierChange, onExportPiece, onExportKit,
+  canExpandKit = false, isKitExpanded = false, onToggleExpandKit,
 }: SortableRowProps) {
   const { t } = useTranslation();
   const id = row.type === "piece" ? row.data.id : `kit-${row.data.id}`;
@@ -144,7 +404,22 @@ function SortableRow({
     return (
       <TableRow ref={setNodeRef} style={style} className="bg-primary/5 hover:bg-primary/10">
         <TableCell className="w-10 p-2 text-center">
-          {/* Kit row doesn't have a checkbox for now as per instructions */}
+          {canExpandKit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-primary hover:bg-primary/10"
+              aria-label={isKitExpanded ? "Ocultar peças do kit" : "Mostrar peças do kit"}
+              aria-expanded={isKitExpanded}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleExpandKit?.(kit.id);
+              }}
+            >
+              {isKitExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+            </Button>
+          )}
         </TableCell>
         {canEditPieces && (
           <TableCell className="w-8 p-1">
@@ -281,206 +556,38 @@ function SortableRow({
   }
 
   // Regular piece row
-  const piece = row.data;
-  const isSelected = selectedPieceIds?.includes(piece.id) ?? false;
-  const isKitPiece = !!piece.kit_only;
   return (
-    <TableRow
-      ref={setNodeRef}
-      style={style}
-      className={
-        isSelected
-          ? "bg-primary/5 hover:bg-primary/10"
-          : isKitPiece
-            ? "bg-muted/40 hover:bg-muted/60"
-            : undefined
+    <PieceTableRow
+      piece={row.data}
+      pieceTotal={pieceTotal}
+      canEditPieces={canEditPieces}
+      canDeletePieces={canDeletePieces}
+      onEdit={onEdit}
+      onDelete={onDelete}
+      onDistribute={onDistribute}
+      onMarkKitOnly={onMarkKitOnly}
+      onToggleMockup={onToggleMockup}
+      onDuplicate={onDuplicate}
+      isDistributed={isDistributed}
+      customFieldLabels={customFieldLabels}
+      visibleColumns={visibleColumns}
+      selectedPieceIds={selectedPieceIds}
+      onToggleSelection={onToggleSelection}
+      hasStoreCategory={hasStoreCategory}
+      parentKitName={parentKitName}
+      supplierChange={supplierChange}
+      onFlagSupplierChange={onFlagSupplierChange}
+      onExportPiece={onExportPiece}
+      rowRef={setNodeRef}
+      rowStyle={style}
+      dragHandle={
+        !disableDrag ? (
+          <button {...attributes} {...listeners} className="cursor-grab active:cursor-grabbing p-1 text-muted-foreground hover:text-foreground">
+            <GripVertical className="w-4 h-4" />
+          </button>
+        ) : null
       }
-    >
-      <TableCell className="w-10 p-2">
-        <div className="flex justify-center">
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div>
-                  <Checkbox 
-                    checked={selectedPieceIds?.includes(piece.id)} 
-                    onCheckedChange={() => onToggleSelection?.(piece.id)}
-                    aria-label={piece.kit_only ? "Selecionar peça de kit" : "Selecionar peça"}
-                  />
-                </div>
-              </TooltipTrigger>
-              {piece.kit_only && (
-                <TooltipContent>
-                  <p>Selecionar para recotação — o kit pai será incluído automaticamente.</p>
-                </TooltipContent>
-              )}
-            </Tooltip>
-          </TooltipProvider>
-        </div>
-      </TableCell>
-      {canEditPieces && (
-        <TableCell className="w-8 p-1">
-          {!disableDrag && (
-            <button {...attributes} {...listeners} className="cursor-grab active:cursor-grabbing p-1 text-muted-foreground hover:text-foreground">
-              <GripVertical className="w-4 h-4" />
-            </button>
-          )}
-        </TableCell>
-      )}
-      {(!visibleColumns || visibleColumns.code) && (
-        <TableCell>
-          <div className={`flex items-center gap-2 ${isKitPiece ? "ml-4" : ""}`}>
-            <PieceImageDropZone piece={piece} canEdit={canEditPieces} />
-            <span className="font-bold text-primary">{piece.code}</span>
-          </div>
-        </TableCell>
-      )}
-      {(!visibleColumns || visibleColumns.location) && (
-        <TableCell className="text-muted-foreground hidden sm:table-cell">
-          {canEditPieces && !piece.id.startsWith("optimistic-") ? (
-            <button
-              type="button"
-              title="Editar local e sublocal"
-              aria-label="Editar local e sublocal"
-              className="text-left cursor-pointer hover:underline hover:text-foreground"
-              onClick={() => onEdit({ ...piece, __focusLocation: true } as CampaignPiece)}
-            >
-              {piece.sub_location ? `${piece.category} / ${piece.sub_location}` : piece.category}
-            </button>
-          ) : (piece.sub_location ? `${piece.category} / ${piece.sub_location}` : piece.category)}
-        </TableCell>
-      )}
-      <TableCell>
-        <button
-          className="font-medium text-left hover:text-primary hover:underline transition-colors w-full disabled:opacity-60 disabled:cursor-not-allowed"
-          onClick={() => onEdit(piece)}
-          disabled={piece.id.startsWith("optimistic-")}
-        >
-          <span className={`flex items-center gap-1.5 flex-wrap ${isKitPiece ? "ml-4" : ""}`}>
-            {piece.name}
-            {isKitPiece && (
-              <span className="inline-flex items-center gap-1 text-[10px] bg-primary/10 text-primary font-semibold px-1.5 py-0.5 rounded whitespace-nowrap">
-                <Package className="w-3 h-3" />
-                {t("pieces.kitPieceBadge")}
-              </span>
-            )}
-            {piece.is_mockup && <span className="text-[10px] bg-amber-500/20 text-amber-700 font-bold px-1.5 py-0.5 rounded">{t("common.mockup")}</span>}
-            {(piece as any).is_new && <span className="bg-green-500 text-white text-[9px] px-1.5 rounded-full font-bold">{t("common.new")}</span>}
-            <SupplierChangeBadge marker={supplierChange} />
-          </span>
-          {isKitPiece && parentKitName && (
-            <span className="block text-xs text-muted-foreground italic">↳ Kit: {parentKitName}</span>
-          )}
-        </button>
-      </TableCell>
-      {(!visibleColumns || visibleColumns.size) && (
-        <TableCell className="text-sm text-muted-foreground hidden md:table-cell w-[140px] min-w-[140px] whitespace-nowrap">{piece.size || "—"}</TableCell>
-      )}
-      {hasStoreCategory && (!visibleColumns || visibleColumns.store_category) && (
-        <TableCell className="hidden lg:table-cell">
-          {piece.store_category ? (
-            <span className="text-xs bg-accent text-accent-foreground px-2 py-0.5 rounded">{piece.store_category}</span>
-          ) : "—"}
-        </TableCell>
-      )}
-      {(!visibleColumns || visibleColumns.specification) && (
-        <TableCell className="text-sm text-muted-foreground hidden lg:table-cell min-w-[420px] max-w-[720px]">
-          <ExpandableText text={piece.specification ?? ""} />
-        </TableCell>
-      )}
-      {(!visibleColumns || visibleColumns.installation_instructions) && (
-        <TableCell className="text-sm text-muted-foreground hidden xl:table-cell min-w-[250px] max-w-[400px]">
-          <ExpandableText text={piece.installation_instructions ?? ""} />
-        </TableCell>
-      )}
-      
-      {customFieldLabels?.map((label, i) => {
-        if (!label) return null;
-        if (visibleColumns && !visibleColumns[`custom_field_${i + 1}`]) return null;
-        const value = (piece as any)[`custom_field_${i + 1}`];
-        return <TableCell key={`custom-${i}`} className="text-sm text-muted-foreground hidden xl:table-cell whitespace-nowrap">{value || "—"}</TableCell>;
-      })}
-
-      <TableCell className="text-center font-semibold">{pieceTotal}</TableCell>
-      {(canEditPieces || canDeletePieces) && (
-        <TableCell>
-          <DropdownMenu>
-            {(() => { const isOptimistic = piece.id.startsWith("optimistic-"); return <>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={t("common.actions")} disabled={isOptimistic}>
-                <MoreVertical className="w-4 h-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[240px]">
-              {canEditPieces && (
-                <CampaignPieceImageUpload piece={piece} canEdit asMenuItem />
-              )}
-              {canEditPieces && (
-                <DropdownMenuItem onClick={() => onDistribute(piece)} disabled={isOptimistic}>
-                  <CheckSquare className={`w-4 h-4 mr-2 ${isDistributed ? "text-primary" : ""}`} />
-                  {isDistributed ? t("pieces.removeFromAllStores") : t("pieces.distributeToCompatible")}
-                </DropdownMenuItem>
-              )}
-              {canEditPieces && (
-                <DropdownMenuItem onClick={() => onMarkKitOnly(piece)} disabled={isOptimistic}>
-                  <Package className="w-4 h-4 mr-2" /> {t("pieces.markKitOnly")}
-                </DropdownMenuItem>
-              )}
-              {canEditPieces && (
-                <DropdownMenuItem onClick={() => onToggleMockup(piece)} disabled={isOptimistic}>
-                  <Palette className={`w-4 h-4 mr-2 ${piece.is_mockup ? "text-amber-600" : ""}`} />
-                  {piece.is_mockup ? t("pieces.removeMockup") : t("pieces.markMockup")}
-                </DropdownMenuItem>
-              )}
-              {canEditPieces && onFlagSupplierChange && (
-                <DropdownMenuItem onClick={() => onFlagSupplierChange({ kind: "piece", id: piece.id, code: piece.code, name: piece.name })} disabled={isOptimistic}>
-                  <Flag className={`w-4 h-4 mr-2 ${supplierChange ? "text-warning" : ""}`} />
-                  {supplierChange ? "Editar sinalização ao fornecedor" : "Sinalizar ao fornecedor"}
-                </DropdownMenuItem>
-              )}
-              {canEditPieces && (
-                <DropdownMenuItem onClick={() => onDuplicate(piece)} disabled={isOptimistic}>
-                  <Copy className="w-4 h-4 mr-2" /> {t("pieces.duplicatePiece")}
-                </DropdownMenuItem>
-              )}
-              {canEditPieces && onExportPiece && (
-                <DropdownMenuItem onClick={() => onExportPiece(piece)} disabled={isOptimistic}>
-                  <Send className="w-4 h-4 mr-2" /> Exportar para campanha
-                </DropdownMenuItem>
-              )}
-              {canEditPieces && (
-                <DropdownMenuItem onClick={() => onEdit(piece)} disabled={isOptimistic}>
-                  <Edit3 className="w-4 h-4 mr-2" /> {t("pieces.editPiece")}
-                </DropdownMenuItem>
-              )}
-              {canDeletePieces && (
-                <>
-                  <DropdownMenuSeparator />
-                  <AlertDialog>
-                    <AlertDialogTrigger asChild>
-                      <DropdownMenuItem onSelect={(e) => e.preventDefault()} disabled={isOptimistic} className="text-destructive focus:text-destructive">
-                        <Trash2 className="w-4 h-4 mr-2" /> {t("pieces.deletePiece")}
-                      </DropdownMenuItem>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>{t("pieces.deletePieceQuestion")}</AlertDialogTitle>
-                        <AlertDialogDescription>{t("pieces.deletePieceDesc")}</AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => onDelete(piece.id)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">{t("common.delete")}</AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                </>
-              )}
-            </DropdownMenuContent>
-            </>; })()}
-          </DropdownMenu>
-        </TableCell>
-      )}
-    </TableRow>
+    />
   );
 }
 
@@ -508,9 +615,17 @@ interface SortablePiecesTableProps {
   visibleColumns?: Record<string, boolean>;
   selectedPieceIds?: string[];
   onToggleSelection?: (id: string) => void;
-  onToggleSelectAll?: (checked: boolean) => void;
+  onToggleSelectAll?: (checked: boolean, selectableIds: string[]) => void;
   /** When true, rows are sorted by code (ascending) and drag-to-reorder is disabled. */
   sortByCode?: boolean;
+  /** When true, kit_only pieces are already listed inline and kit expand arrows are hidden. */
+  showKitPieces?: boolean;
+  /** Set of expanded kit IDs (used only when showKitPieces is false). */
+  expandedKitIds?: Set<string>;
+  /** Toggle expand/collapse for a single kit. */
+  onToggleExpandKit?: (kitId: string) => void;
+  /** Optional per-kit filter of matching child piece IDs during search. */
+  onlyMatchedPieceIdsByKit?: Map<string, Set<string>>;
   /** Supplier change markers keyed by `piece:<id>` / `kit:<id>` (renegotiations only). */
   supplierChangeByItem?: Map<string, ResolvedSupplierChange>;
   onFlagSupplierChange?: (target: SupplierChangeFlagTarget) => void;
@@ -524,6 +639,7 @@ export default function SortablePiecesTable({
   onEdit, onDelete, onDistribute, onMarkKitOnly, onToggleMockup, onKitClick, onDeleteKit, onToggleKitMockup, onDuplicate, onDuplicateKit, onReorder,
   customFieldLabels, visibleColumns,
   selectedPieceIds, onToggleSelection, onToggleSelectAll, sortByCode = false,
+  showKitPieces = false, expandedKitIds, onToggleExpandKit, onlyMatchedPieceIdsByKit,
   supplierChangeByItem, onFlagSupplierChange, onExportPiece, onExportKit,
 }: SortablePiecesTableProps) {
   const { t } = useTranslation();
@@ -558,8 +674,38 @@ export default function SortablePiecesTable({
 
   const rowIds = useMemo(() => unifiedRows.map(r => r.type === "piece" ? r.data.id : `kit-${r.data.id}`), [unifiedRows]);
 
-  // Hide the Modelo column entirely when no piece in this campaign uses it.
-  const hasStoreCategory = useMemo(() => pieces.some(p => !!p.store_category), [pieces]);
+  // Ordered child pieces for each kit (respecting search filter when kit matched only via child piece).
+  const childrenByKitId = useMemo(() => {
+    const map = new Map<string, KitChildItem[]>();
+    if (showKitPieces) return map;
+    for (const kit of kits) {
+      const ordered = orderedKitChildren(kit.id, kitPiecesList, allPieces);
+      const onlyIds = onlyMatchedPieceIdsByKit?.get(kit.id);
+      map.set(kit.id, onlyIds ? ordered.filter((c) => onlyIds.has(c.piece.id)) : ordered);
+    }
+    return map;
+  }, [showKitPieces, kits, kitPiecesList, allPieces, onlyMatchedPieceIdsByKit]);
+
+  const effectiveExpanded = expandedKitIds ?? new Set<string>();
+
+  // All piece IDs selectable by the header "select all" checkbox (visible pieces + expanded kit children).
+  const selectablePieceIds = useMemo(
+    () => collectSelectablePieceIds(pieces, kits, effectiveExpanded, childrenByKitId, showKitPieces),
+    [pieces, kits, effectiveExpanded, childrenByKitId, showKitPieces],
+  );
+
+  // Hide the Modelo column entirely when no visible piece (or expanded kit child) uses it.
+  const hasStoreCategory = useMemo(() => {
+    if (pieces.some(p => !!p.store_category)) return true;
+    if (!showKitPieces) {
+      for (const kit of kits) {
+        if (!effectiveExpanded.has(kit.id)) continue;
+        const children = childrenByKitId.get(kit.id);
+        if (children?.some(c => !!c.piece.store_category)) return true;
+      }
+    }
+    return false;
+  }, [pieces, kits, showKitPieces, effectiveExpanded, childrenByKitId]);
 
   // Parent kit name for kit component pieces (kit_only), shown as visual differentiation.
   const parentKitNameByPieceId = useMemo(() => {
@@ -628,9 +774,9 @@ export default function SortablePiecesTable({
           <TableHeader>
             <TableRow>
               <TableHead className="w-10 p-2 text-center">
-                <Checkbox 
-                  checked={pieces.length > 0 && pieces.every(p => selectedPieceIds?.includes(p.id))}
-                  onCheckedChange={(checked) => onToggleSelectAll?.(!!checked)}
+                <Checkbox
+                  checked={selectablePieceIds.length > 0 && selectablePieceIds.every(id => selectedPieceIds?.includes(id))}
+                  onCheckedChange={(checked) => onToggleSelectAll?.(!!checked, selectablePieceIds)}
                 />
               </TableHead>
               {canEditPieces && <TableHead className="w-8" />}
@@ -671,39 +817,76 @@ export default function SortablePiecesTable({
                 const pieceTotal = row.type === "piece"
                   ? stores.reduce((s, st) => s + (qtyMap[`${st.id}-${row.data.id}`] || 0), 0)
                   : getKitTotal(row.data);
+                const kitChildren = row.type === "kit" && !showKitPieces ? (childrenByKitId.get(row.data.id) ?? []) : [];
+                const canExpandKit = row.type === "kit" && !showKitPieces && kitChildren.length > 0;
+                const isKitExpanded = canExpandKit && effectiveExpanded.has(row.data.id);
                 return (
-                  <SortableRow
-                    key={id}
-                    row={row}
-                    pieceTotal={pieceTotal}
-                    canEditPieces={canEditPieces}
-                    canDeletePieces={canDeletePieces}
-                    onEdit={onEdit}
-                    onDelete={onDelete}
-                    onDistribute={onDistribute}
-                    onMarkKitOnly={onMarkKitOnly}
-                    onToggleMockup={onToggleMockup}
-                    onKitClick={onKitClick}
-                    onDeleteKit={onDeleteKit}
-                    onToggleKitMockup={onToggleKitMockup}
-                    onDuplicate={onDuplicate}
-                    onDuplicateKit={onDuplicateKit}
-                    isDistributed={row.type === "piece" ? getIsDistributed(row.data) : false}
-                    qtyMap={qtyMap}
-                    stores={stores}
-                    kitCategory={row.type === "kit" ? getKitCategory(row.data) : ""}
-                    customFieldLabels={customFieldLabels}
-                    visibleColumns={visibleColumns}
-                    selectedPieceIds={selectedPieceIds}
-                    onToggleSelection={onToggleSelection}
-                    disableDrag={sortByCode}
-                    hasStoreCategory={hasStoreCategory}
-                    parentKitName={row.type === "piece" ? parentKitNameByPieceId.get(row.data.id) : undefined}
-                    supplierChange={supplierChangeByItem?.get(`${row.type}:${row.data.id}`)}
-                    onFlagSupplierChange={onFlagSupplierChange}
-                    onExportPiece={onExportPiece}
-                    onExportKit={onExportKit}
-                  />
+                  <Fragment key={id}>
+                    <SortableRow
+                      row={row}
+                      pieceTotal={pieceTotal}
+                      canEditPieces={canEditPieces}
+                      canDeletePieces={canDeletePieces}
+                      onEdit={onEdit}
+                      onDelete={onDelete}
+                      onDistribute={onDistribute}
+                      onMarkKitOnly={onMarkKitOnly}
+                      onToggleMockup={onToggleMockup}
+                      onKitClick={onKitClick}
+                      onDeleteKit={onDeleteKit}
+                      onToggleKitMockup={onToggleKitMockup}
+                      onDuplicate={onDuplicate}
+                      onDuplicateKit={onDuplicateKit}
+                      isDistributed={row.type === "piece" ? getIsDistributed(row.data) : false}
+                      qtyMap={qtyMap}
+                      stores={stores}
+                      kitCategory={row.type === "kit" ? getKitCategory(row.data) : ""}
+                      customFieldLabels={customFieldLabels}
+                      visibleColumns={visibleColumns}
+                      selectedPieceIds={selectedPieceIds}
+                      onToggleSelection={onToggleSelection}
+                      disableDrag={sortByCode}
+                      hasStoreCategory={hasStoreCategory}
+                      parentKitName={row.type === "piece" ? parentKitNameByPieceId.get(row.data.id) : undefined}
+                      supplierChange={supplierChangeByItem?.get(`${row.type}:${row.data.id}`)}
+                      onFlagSupplierChange={onFlagSupplierChange}
+                      onExportPiece={onExportPiece}
+                      onExportKit={onExportKit}
+                      canExpandKit={canExpandKit}
+                      isKitExpanded={isKitExpanded}
+                      onToggleExpandKit={onToggleExpandKit}
+                    />
+                    {row.type === "kit" && isKitExpanded && kitChildren.map((child) => {
+                      const childTotal = stores.reduce((s, st) => s + (qtyMap[`${st.id}-${child.piece.id}`] || 0), 0);
+                      return (
+                        <PieceTableRow
+                          key={kitChildRowId(row.data.id, child.piece.id)}
+                          piece={child.piece}
+                          pieceTotal={childTotal}
+                          canEditPieces={canEditPieces}
+                          canDeletePieces={canDeletePieces}
+                          onEdit={onEdit}
+                          onDelete={onDelete}
+                          onDistribute={onDistribute}
+                          onMarkKitOnly={onMarkKitOnly}
+                          onToggleMockup={onToggleMockup}
+                          onDuplicate={onDuplicate}
+                          isDistributed={getIsDistributed(child.piece)}
+                          customFieldLabels={customFieldLabels}
+                          visibleColumns={visibleColumns}
+                          selectedPieceIds={selectedPieceIds}
+                          onToggleSelection={onToggleSelection}
+                          hasStoreCategory={hasStoreCategory}
+                          parentKitName={row.data.name}
+                          supplierChange={supplierChangeByItem?.get(`piece:${child.piece.id}`)}
+                          onFlagSupplierChange={onFlagSupplierChange}
+                          onExportPiece={onExportPiece}
+                          isKitChild
+                          kitQuantity={child.quantity}
+                        />
+                      );
+                    })}
+                  </Fragment>
                 );
               })}
             </TableBody>

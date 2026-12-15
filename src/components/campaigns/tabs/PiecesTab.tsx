@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { 
   Plus, Download, Upload, Sparkles, RefreshCw, ArrowDownAZ, MapPin, Copy, 
   Trash2, Search, X, Package, MoreHorizontal, Presentation, Settings2, Columns, CaseSensitive,
-  FileSpreadsheet, ListOrdered, Flag, Send
+  FileSpreadsheet, ListOrdered, Flag, Send, ChevronsUpDown, ChevronsDownUp
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useSupplierChangeMarkers } from "@/hooks/useSupplierChangeMarkers";
@@ -30,6 +30,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { exportCampaignPieces } from "@/lib/exportMultiClient";
+import {
+  loadExpandedKitIds,
+  saveExpandedKitIds,
+  filterKitsForPiecesSearch,
+  orderedKitChildren,
+} from "@/lib/piecesKitExpand";
 import SortablePiecesTable, { type UnifiedRow } from "@/components/SortablePiecesTable";
 import ExportReportDropdown from "@/components/ExportReportDropdown";
 import { CreateKitDialog, KitDetailDialog } from "@/components/KitDialog";
@@ -417,27 +423,114 @@ export default function PiecesTab({
   };
 
   const [showKitPieces, setShowKitPieces] = useState(false);
+  const [savedExpandedKitIds, setSavedExpandedKitIds] = useState<Set<string>>(() => loadExpandedKitIds(campaignId));
+  const [searchExpandOverride, setSearchExpandOverride] = useState<Set<string>>(() => new Set());
+  const [searchCollapseOverride, setSearchCollapseOverride] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setSavedExpandedKitIds(loadExpandedKitIds(campaignId));
+    setSearchExpandOverride(new Set());
+    setSearchCollapseOverride(new Set());
+  }, [campaignId]);
+
   const searchTerm = pieceSearch.trim().toLowerCase();
-  const matchesSearch = (item: { name?: string; code?: number; category?: string | null }) => {
+
+  useEffect(() => {
+    setSearchExpandOverride(new Set());
+    setSearchCollapseOverride(new Set());
+  }, [searchTerm]);
+
+  const matchesSearch = useCallback((item: { name?: string | null; code?: number | null; category?: string | null }) => {
     if (!searchTerm) return true;
     const name = (item.name || "").toLowerCase();
     const code = String(item.code ?? "").toLowerCase();
     const category = (item.category || "").toLowerCase();
     return name.includes(searchTerm) || code.includes(searchTerm) || category.includes(searchTerm);
-  };
+  }, [searchTerm]);
 
   const visiblePieces = useMemo(
     () => {
       const base = showKitPieces ? pieces : pieces.filter(p => !p.kit_only);
       return base.filter(matchesSearch);
     },
-    [pieces, showKitPieces, searchTerm]
+    [pieces, showKitPieces, matchesSearch]
   );
-  const filteredKits = useMemo(
-    () => kits.filter(matchesSearch),
-    [kits, searchTerm]
-  );
+  const kitSearchResult = useMemo(() => {
+    if (showKitPieces) {
+      return {
+        kits: kits.filter(matchesSearch),
+        autoExpandedKitIds: new Set<string>(),
+        onlyMatchedPieceIdsByKit: new Map<string, Set<string>>(),
+      };
+    }
+    return filterKitsForPiecesSearch(kits, kitPieces, pieces, searchTerm, matchesSearch);
+  }, [showKitPieces, kits, kitPieces, pieces, searchTerm, matchesSearch]);
+
+  const filteredKits = kitSearchResult.kits;
   const kitOnlyPieces = useMemo(() => pieces.filter(p => p.kit_only), [pieces]);
+
+  const effectiveExpandedKitIds = useMemo(() => {
+    if (showKitPieces) return new Set<string>();
+    if (!searchTerm) return savedExpandedKitIds;
+    const next = new Set<string>(savedExpandedKitIds);
+    for (const id of kitSearchResult.autoExpandedKitIds) next.add(id);
+    for (const id of searchExpandOverride) next.add(id);
+    for (const id of searchCollapseOverride) next.delete(id);
+    return next;
+  }, [showKitPieces, searchTerm, savedExpandedKitIds, kitSearchResult.autoExpandedKitIds, searchExpandOverride, searchCollapseOverride]);
+
+  const expandableKitIds = useMemo(() => {
+    if (showKitPieces) return [];
+    return filteredKits
+      .filter((k) => orderedKitChildren(k.id, kitPieces, pieces).length > 0)
+      .map((k) => k.id);
+  }, [showKitPieces, filteredKits, kitPieces, pieces]);
+
+  const allKitsExpanded = expandableKitIds.length > 0 && expandableKitIds.every((id) => effectiveExpandedKitIds.has(id));
+
+  const handleToggleExpandKit = useCallback((kitId: string) => {
+    if (searchTerm) {
+      const currentlyExpanded = effectiveExpandedKitIds.has(kitId);
+      if (currentlyExpanded) {
+        setSearchExpandOverride((prev) => { const n = new Set(prev); n.delete(kitId); return n; });
+        setSearchCollapseOverride((prev) => { const n = new Set(prev); n.add(kitId); return n; });
+      } else {
+        setSearchCollapseOverride((prev) => { const n = new Set(prev); n.delete(kitId); return n; });
+        setSearchExpandOverride((prev) => { const n = new Set(prev); n.add(kitId); return n; });
+      }
+      return;
+    }
+    setSavedExpandedKitIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(kitId)) next.delete(kitId);
+      else next.add(kitId);
+      saveExpandedKitIds(campaignId, next);
+      return next;
+    });
+  }, [campaignId, searchTerm, effectiveExpandedKitIds]);
+
+  const handleToggleExpandAllKits = useCallback(() => {
+    if (searchTerm) {
+      if (allKitsExpanded) {
+        setSearchExpandOverride(new Set());
+        setSearchCollapseOverride(new Set(expandableKitIds));
+      } else {
+        setSearchCollapseOverride(new Set());
+        setSearchExpandOverride(new Set(expandableKitIds));
+      }
+      return;
+    }
+    setSavedExpandedKitIds((prev) => {
+      const next = new Set(prev);
+      if (allKitsExpanded) {
+        for (const id of expandableKitIds) next.delete(id);
+      } else {
+        for (const id of expandableKitIds) next.add(id);
+      }
+      saveExpandedKitIds(campaignId, next);
+      return next;
+    });
+  }, [campaignId, searchTerm, allKitsExpanded, expandableKitIds]);
 
   const handleExportRequoteSheet = async () => {
     if (selectedPieceIds.length === 0) {
@@ -701,9 +794,9 @@ export default function PiecesTab({
     );
   };
 
-  const handleToggleSelectAll = (checked: boolean) => {
+  const handleToggleSelectAll = (checked: boolean, selectableIds?: string[]) => {
     if (checked) {
-      const allSelectableIds = visiblePieces.map(p => p.id);
+      const allSelectableIds = selectableIds ?? visiblePieces.map(p => p.id);
       setSelectedPieceIds(allSelectableIds);
     } else {
       setSelectedPieceIds([]);
@@ -1071,6 +1164,22 @@ export default function PiecesTab({
               </Label>
             </div>
           )}
+          {!showKitPieces && expandableKitIds.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="text-[10px] sm:text-xs gap-1 shrink-0"
+              onClick={handleToggleExpandAllKits}
+            >
+              {allKitsExpanded ? (
+                <ChevronsDownUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronsUpDown className="w-3.5 h-3.5" />
+              )}
+              {allKitsExpanded ? "Recolher kits" : "Expandir kits"}
+            </Button>
+          )}
         </div>
 
         {/* Linha de ações */}
@@ -1355,10 +1464,17 @@ export default function PiecesTab({
         stores={stores}
         qtyMap={qtyMap}
         sortByCode={showKitPieces}
+        showKitPieces={showKitPieces}
+        expandedKitIds={effectiveExpandedKitIds}
+        onToggleExpandKit={handleToggleExpandKit}
+        onlyMatchedPieceIdsByKit={!showKitPieces && searchTerm ? kitSearchResult.onlyMatchedPieceIdsByKit : undefined}
         canEditPieces={canEditPieces}
         canDeletePieces={canDeletePieces}
         onEdit={(p: any) => { captureScrollSnapshot(); setEditingPiece(p); }}
-        onDelete={(id: string) => deletePiece?.mutate?.(id)}
+        onDelete={(id: string) => {
+          setSelectedPieceIds((prev) => prev.filter((sid) => sid !== id));
+          deletePiece?.mutate?.(id);
+        }}
         onDistribute={handleDistributePiece}
         onMarkKitOnly={async (p: any) => { await updatePiece?.mutateAsync?.({ id: p.id, kit_only: true }); }}
         onToggleMockup={async (p: any) => { await updatePiece?.mutateAsync?.({ id: p.id, is_mockup: !p.is_mockup }); }}

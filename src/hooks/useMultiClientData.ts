@@ -796,6 +796,9 @@ export function useDeleteCampaignPiece() {
       qc.setQueriesData<CampaignPiece[]>({ queryKey: ["campaign_pieces"] }, (old) =>
         old ? old.filter((p) => p.id !== id) : old
       );
+      qc.setQueriesData<CampaignKitPiece[]>({ queryKey: ["campaign_kit_pieces"] }, (old) =>
+        old ? old.filter((kp) => kp.piece_id !== id) : old
+      );
     },
     onSuccess: (res) => {
       if (res?.softDelete) {
@@ -806,9 +809,14 @@ export function useDeleteCampaignPiece() {
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["campaign_pieces"] });
+      qc.invalidateQueries({ queryKey: ["campaign_kit_pieces"] });
       qc.invalidateQueries({ queryKey: ["campaign_store_pieces"] });
     },
-    onError: (e) => { toast.error("Erro: " + e.message); qc.invalidateQueries({ queryKey: ["campaign_pieces"] }); },
+    onError: (e) => {
+      toast.error("Erro: " + e.message);
+      qc.invalidateQueries({ queryKey: ["campaign_pieces"] });
+      qc.invalidateQueries({ queryKey: ["campaign_kit_pieces"] });
+    },
   });
 }
 
