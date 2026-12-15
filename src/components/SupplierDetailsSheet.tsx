@@ -145,7 +145,7 @@ export default function SupplierDetailsSheet({ open, onOpenChange, supplier }: P
 
       const editUrl = `https://produzai.lovable.app/convite/fornecedor/${inv.token}`;
 
-      const { error: emailErr } = await supabase.functions.invoke("send-transactional-email", {
+      const { error: emailErr } = await supabase.functions.invoke("send-app-email", {
         body: {
           templateName: "supplier-data-confirmation",
           recipientEmail: normalized,

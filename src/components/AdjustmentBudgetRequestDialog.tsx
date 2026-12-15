@@ -436,7 +436,7 @@ export default function AdjustmentBudgetRequestDialog({
         const isCc = !toEmails.includes(recipient);
         const label = `${isCc ? "E-mail (CC)" : "E-mail"} → ${recipient}`;
         try {
-          const { error } = await supabase.functions.invoke("send-transactional-email", {
+          const { error } = await supabase.functions.invoke("send-app-email", {
             body: {
               templateName: "adjustment-quote-request-to-supplier",
               recipientEmail: recipient,
@@ -483,7 +483,7 @@ export default function AdjustmentBudgetRequestDialog({
           `[CÓPIA DE TESTE — não notifica o fornecedor]\n` +
           (preparedTemplateData.customMessage || ""),
       };
-      const { error } = await supabase.functions.invoke("send-transactional-email", {
+      const { error } = await supabase.functions.invoke("send-app-email", {
         body: {
           templateName: "adjustment-quote-request-to-supplier",
           recipientEmail: testEmail,

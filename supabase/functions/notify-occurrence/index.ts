@@ -1,5 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  hashIdempotencyKey,
+  sendTemplateEmailAndLog,
+} from "../_shared/transactional-email-templates/send-and-log.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -131,54 +135,49 @@ serve(async (req) => {
 
     // Send one transactional email per recipient
     const results = [];
-    const sendUrl = `${supabaseUrl}/functions/v1/send-transactional-email`;
+    // Strip characters that could break the From header (same rule as before).
+    const fromName = agencyName
+      ? String(agencyName).trim().replace(/["<>\r\n]/g, "").slice(0, 80) || undefined
+      : undefined;
     for (const email of emails) {
-      const idempotencyKey = `occurrence-${eventType}-${occurrenceId}-${email}`;
+      // Hashed so the recipient address never appears in the key Lovable logs.
+      const idempotencyKey = await hashIdempotencyKey(`occurrence-${eventType}-${occurrenceId}-${email}`);
       try {
-        const res = await fetch(sendUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${serviceKey}`,
+        await sendTemplateEmailAndLog(supabase, "occurrence-notification", email, {
+          idempotencyKey,
+          fromName,
+          templateData: {
+            eventType,
+            date,
+            clientName,
+            campaignName,
+            storeName,
+            pieceName,
+            motiveDesc,
+            statusLabel,
+            statusColor,
+            description,
+            publicUrl,
+            actionsTaken,
+            expectedResolutionDate,
+            subjectText,
+            emailTitle,
+            bannerText,
+            footerText,
+            buttonText,
           },
-          body: JSON.stringify({
-            templateName: "occurrence-notification",
-            recipientEmail: email,
-            idempotencyKey,
-            ...(agencyName ? { fromName: agencyName } : {}),
-            templateData: {
-              eventType,
-              date,
-              clientName,
-              campaignName,
-              storeName,
-              pieceName,
-              motiveDesc,
-              statusLabel,
-              statusColor,
-              description,
-              publicUrl,
-              actionsTaken,
-              expectedResolutionDate,
-              subjectText,
-              emailTitle,
-              bannerText,
-              footerText,
-              buttonText,
-            },
-          }),
         });
-        const resBody = await res.json().catch(() => ({}));
-        results.push({ email, error: res.ok ? null : (resBody.error || `HTTP ${res.status}`) });
+        // A suppressed recipient is an expected outcome, not an error.
+        results.push({ email, error: null });
       } catch (err) {
-        results.push({ email, error: err.message });
+        results.push({ email, error: err instanceof Error ? err.message : String(err) });
       }
     }
 
-    console.log("Occurrence notification queued:", { eventType, occurrenceId, recipients: emails.length });
+    console.log("Occurrence notification sent:", { eventType, occurrenceId, recipients: emails.length });
 
     return new Response(
-      JSON.stringify({ success: true, message: `Emails queued for ${emails.length} recipient(s)`, results }),
+      JSON.stringify({ success: true, message: `Emails sent for ${emails.length} recipient(s)`, results }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (error) {

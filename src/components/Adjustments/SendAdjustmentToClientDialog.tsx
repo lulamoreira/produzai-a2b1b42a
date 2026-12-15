@@ -206,7 +206,7 @@ export default function SendAdjustmentToClientDialog({
     for (const recipient of merged.valid) {
       const isCc = !toEmails.includes(recipient);
       try {
-        const { error } = await supabase.functions.invoke("send-transactional-email", {
+        const { error } = await supabase.functions.invoke("send-app-email", {
           body: {
             templateName: "adjustment-final-to-client",
             recipientEmail: recipient,

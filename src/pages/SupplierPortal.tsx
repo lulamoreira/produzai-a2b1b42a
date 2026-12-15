@@ -899,7 +899,7 @@ const SupplierPortal = () => {
         const internalUrl = headerIds.agency_id
           ? `${origin}/agency/${headerIds.agency_id}/clients/${headerIds.client_id ?? ""}/campaigns/${supplier.campaign_id}?section=budgets`
           : undefined;
-        void supabase.functions.invoke("send-transactional-email", {
+        void supabase.functions.invoke("send-app-email", {
           body: {
             templateName: "supplier-quote-submitted",
             recipientEmail: "producao@vimer.com.br",

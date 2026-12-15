@@ -363,7 +363,7 @@ const SupplierInvitePortal = () => {
                 form.contacts?.[0]?.nome || form.contact_name || "Fornecedor";
 
 
-              await supabase.functions.invoke("send-transactional-email", {
+              await supabase.functions.invoke("send-app-email", {
                 body: {
                   templateName: "supplier-data-confirmation",
                   recipientEmail: recipientRaw,

@@ -259,7 +259,7 @@ export default function BudgetSendNegotiatedDialog({
         const isCc = !toEmails.includes(recipient);
         const label = `${isCc ? "E-mail (CC)" : "E-mail"} → ${recipient}`;
         try {
-          const { error } = await supabase.functions.invoke("send-transactional-email", {
+          const { error } = await supabase.functions.invoke("send-app-email", {
             body: {
               templateName: "negotiation-proposal-to-supplier",
               recipientEmail: recipient,

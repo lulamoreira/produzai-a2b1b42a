@@ -74,7 +74,7 @@ export default function BudgetWinnerDialog({
   }, [open, supplier, defaultMockupUrl, defaultBookUrl, defaultCcEmail]);
 
   const sendOnce = async (recipient: string, templateData: any) => {
-    const { error } = await supabase.functions.invoke("send-transactional-email", {
+    const { error } = await supabase.functions.invoke("send-app-email", {
       body: {
         templateName: "supplier-winner-notification",
         recipientEmail: recipient,

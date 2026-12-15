@@ -36,7 +36,7 @@ const PublicOccurrenceDetail = () => {
       const uniqueRecipients = [...new Set(allRecipients)];
 
       for (const email of uniqueRecipients) {
-        await supabase.functions.invoke("send-transactional-email", {
+        await supabase.functions.invoke("send-app-email", {
           body: {
             templateName: "occurrence-tracking",
             recipientEmail: email,
