@@ -6698,24 +6698,12 @@ export type Database = {
         }
         Returns: undefined
       }
-      delete_email: {
-        Args: { message_id: number; queue_name: string }
-        Returns: boolean
-      }
       delete_installation_photo_record: {
         Args: { p_photo_id: string }
         Returns: Json
       }
       delete_kit_piece_with_cleanup: {
         Args: { p_kit_piece_id: string }
-        Returns: number
-      }
-      email_queue_dispatch: {
-        Args: Record<PropertyKey, never>
-        Returns: undefined
-      }
-      enqueue_email: {
-        Args: { payload: Json; queue_name: string }
         Returns: number
       }
       generate_requote_token: {
@@ -6903,15 +6891,6 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: number
       }
-      move_to_dlq: {
-        Args: {
-          dlq_name: string
-          message_id: number
-          payload: Json
-          source_queue: string
-        }
-        Returns: number
-      }
       process_batch_user_access:
         | {
             Args: {
@@ -6932,14 +6911,6 @@ export type Database = {
             }
             Returns: Json
           }
-      read_email_batch: {
-        Args: { batch_size: number; queue_name: string; vt: number }
-        Returns: {
-          message: Json
-          msg_id: number
-          read_ct: number
-        }[]
-      }
       record_client_emails: {
         Args: { _client_id: string; _emails: string[] }
         Returns: undefined
